@@ -3,6 +3,14 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\AppResource;
+use App\Models\BasicIslam;
+use App\Models\BuySellPost;
+use App\Models\Dowa;
+use App\Models\ExcelTutorial;
+use App\Models\HistoryBd;
+use App\Models\IntroBd;
+use App\Models\TourismBd;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -44,18 +52,18 @@ class UserPublicProfileController extends Controller
                     'per_page' => $perPage,
                     'total' => $total,
                     'has_more' => $total > ($page * $perPage),
-                ]
-            ]
+                ],
+            ],
         ]);
     }
 
     private function getPublishedContent(User $user)
     {
         $allowedTypes = [
-            \App\Models\BuySellPost::class, \App\Models\TourismBd::class, 
-            \App\Models\HistoryBd::class, \App\Models\BasicIslam::class, 
-            \App\Models\ExcelTutorial::class, \App\Models\IntroBd::class, 
-            \App\Models\AppResource::class, \App\Models\Dowa::class
+            BuySellPost::class, TourismBd::class,
+            HistoryBd::class, BasicIslam::class,
+            ExcelTutorial::class, IntroBd::class,
+            AppResource::class, Dowa::class,
         ];
 
         return cache()->remember("api_user_activity_valid_{$user->id}", 1800, function () use ($user, $allowedTypes) {
@@ -67,12 +75,16 @@ class UserPublicProfileController extends Controller
                 ->get()
                 ->map(function ($activity) {
                     $model = $activity->subject;
-                    if (!$model) return null;
+                    if (! $model) {
+                        return null;
+                    }
 
                     $config = $this->getTypeConfig(get_class($model));
                     $url = $this->getDynamicUrl($model, $config);
 
-                    if (!$this->isValidUrl($url)) return null;
+                    if (! $this->isValidUrl($url)) {
+                        return null;
+                    }
 
                     return [
                         'type_label' => $config['label'],
@@ -92,14 +104,20 @@ class UserPublicProfileController extends Controller
     private function getRoleLabel(User $user): string
     {
         $role = $user->getRoleNames()->first();
-        if ($role === 'Student') return 'শিক্ষার্থী';
-        if ($role === 'Admin') return 'এডমিন';
+        if ($role === 'Student') {
+            return 'শিক্ষার্থী';
+        }
+        if ($role === 'Admin') {
+            return 'এডমিন';
+        }
+
         return $user->profession ?? 'ব্যবহারকারী';
     }
 
     private function getLocation(User $user): ?string
     {
-        $addressArr = collect([$user->address, $user->thana?->name, $user->district?->name])->filter()->join(', ');
+        $addressArr = collect([$user->thana?->name, $user->district?->name])->filter()->join(', ');
+
         return $addressArr ?: $user->location;
     }
 
@@ -111,22 +129,25 @@ class UserPublicProfileController extends Controller
     private function getDescription($model): string
     {
         $text = $model->description ?? ($model->body ?? ($model->arabic_text ?? ($model->bangla_text ?? ($model->content ?? ($model->details ?? ($model->short_description ?? ($model->summary ?? ($model->bn_description ?? ''))))))));
+
         return Str::limit(strip_tags($text), 80);
     }
 
     private function getThumbnail($model): ?string
     {
-        if (!method_exists($model, 'getFirstMediaUrl') && !method_exists($model, 'getMedia')) return null;
+        if (! method_exists($model, 'getFirstMediaUrl') && ! method_exists($model, 'getMedia')) {
+            return null;
+        }
 
         $collectionMap = [
-            \App\Models\TourismBd::class => ['tourism_images', 'images', 'image', 'default'],
-            \App\Models\BuySellPost::class => ['images', 'image', 'photos', 'default'],
-            \App\Models\AppResource::class => ['images', 'app_logos', 'thumb', 'app_icons', 'logo', 'default'],
-            \App\Models\HistoryBd::class => ['images', 'image', 'cover', 'default'],
-            \App\Models\IntroBd::class => ['images', 'image', 'cover', 'default'],
-            \App\Models\BasicIslam::class => ['images', 'image', 'default'],
-            \App\Models\ExcelTutorial::class => ['images', 'image', 'thumbnail', 'default'],
-            \App\Models\Dowa::class => ['images', 'image', 'default'],
+            TourismBd::class => ['tourism_images', 'images', 'image', 'default'],
+            BuySellPost::class => ['images', 'image', 'photos', 'default'],
+            AppResource::class => ['images', 'app_logos', 'thumb', 'app_icons', 'logo', 'default'],
+            HistoryBd::class => ['images', 'image', 'cover', 'default'],
+            IntroBd::class => ['images', 'image', 'cover', 'default'],
+            BasicIslam::class => ['images', 'image', 'default'],
+            ExcelTutorial::class => ['images', 'image', 'thumbnail', 'default'],
+            Dowa::class => ['images', 'image', 'default'],
         ];
 
         $class = get_class($model);
@@ -137,15 +158,21 @@ class UserPublicProfileController extends Controller
             foreach ($conversions as $conversion) {
                 try {
                     $url = $conversion === '' ? $model->getFirstMediaUrl($collection) : $model->getFirstMediaUrl($collection, $conversion);
-                    if (!empty($url)) return $url;
-                } catch (\Throwable $e) {}
+                    if (! empty($url)) {
+                        return $url;
+                    }
+                } catch (\Throwable $e) {
+                }
             }
         }
 
         try {
             $media = $model->getMedia()->first();
-            if ($media) return $media->getUrl('thumb') ?: $media->getUrl();
-        } catch (\Throwable $e) {}
+            if ($media) {
+                return $media->getUrl('thumb') ?: $media->getUrl();
+            }
+        } catch (\Throwable $e) {
+        }
 
         return null;
     }
@@ -158,6 +185,7 @@ class UserPublicProfileController extends Controller
         if (str_starts_with($url, 'http://') || str_starts_with($url, 'https://')) {
             return (bool) filter_var($url, FILTER_VALIDATE_URL);
         }
+
         return str_starts_with($url, '/');
     }
 
@@ -165,70 +193,72 @@ class UserPublicProfileController extends Controller
     {
         // (Volt component-এর সেম getTypeConfig রিটার্ন অ্যারে বসবে)
         return match ($class) {
-            \App\Models\BuySellPost::class => ['label' => 'ক্রয়/বিক্রয়', 'icon' => 'shopping-bag', 'route' => 'buysell.buysell-single', 'param' => 'slug', 'needs_param' => true],
-            \App\Models\TourismBd::class => ['label' => 'পর্যটন কেন্দ্র', 'icon' => 'camera', 'route' => 'bangladesh.tourism.show', 'param' => 'slug', 'needs_param' => true],
-            \App\Models\HistoryBd::class => ['label' => 'ইতিহাস', 'icon' => 'book-open', 'route' => 'bangladesh.history.show', 'param' => 'slug', 'needs_param' => true],
-            \App\Models\BasicIslam::class => ['label' => 'ইসলামিক জ্ঞান', 'icon' => 'moon', 'route' => 'islam.basicislam.show', 'param' => 'slug', 'needs_param' => true],
-            \App\Models\ExcelTutorial::class => ['label' => 'এক্সেল টিউটোরিয়াল', 'icon' => 'table-cells', 'route' => 'excel.view', 'param' => 'slug', 'needs_param' => true],
-            \App\Models\IntroBd::class => ['label' => 'বাংলাদেশ পরিচিতি', 'icon' => 'globe-alt', 'route' => 'bangladesh.introduction.show', 'param' => 'slug', 'needs_param' => true],
-            \App\Models\AppResource::class => ['label' => 'অ্যাপ সম্পর্কিত সম্পদ', 'icon' => 'globe-alt', 'route' => 'software.show', 'param' => 'slug', 'needs_param' => true],
-            \App\Models\Dowa::class => ['label' => 'দোয়া', 'icon' => 'book-open', 'route' => 'islam.dowan.show', 'param' => 'slug', 'needs_param' => true],
+            BuySellPost::class => ['label' => 'ক্রয়/বিক্রয়', 'icon' => 'shopping-bag', 'route' => 'buysell.buysell-single', 'param' => 'slug', 'needs_param' => true],
+            TourismBd::class => ['label' => 'পর্যটন কেন্দ্র', 'icon' => 'camera', 'route' => 'bangladesh.tourism.show', 'param' => 'slug', 'needs_param' => true],
+            HistoryBd::class => ['label' => 'ইতিহাস', 'icon' => 'book-open', 'route' => 'bangladesh.history.show', 'param' => 'slug', 'needs_param' => true],
+            BasicIslam::class => ['label' => 'ইসলামিক জ্ঞান', 'icon' => 'moon', 'route' => 'islam.basicislam.show', 'param' => 'slug', 'needs_param' => true],
+            ExcelTutorial::class => ['label' => 'এক্সেল টিউটোরিয়াল', 'icon' => 'table-cells', 'route' => 'excel.view', 'param' => 'slug', 'needs_param' => true],
+            IntroBd::class => ['label' => 'বাংলাদেশ পরিচিতি', 'icon' => 'globe-alt', 'route' => 'bangladesh.introduction.show', 'param' => 'slug', 'needs_param' => true],
+            AppResource::class => ['label' => 'অ্যাপ সম্পর্কিত সম্পদ', 'icon' => 'globe-alt', 'route' => 'software.show', 'param' => 'slug', 'needs_param' => true],
+            Dowa::class => ['label' => 'দোয়া', 'icon' => 'book-open', 'route' => 'islam.dowan.show', 'param' => 'slug', 'needs_param' => true],
             default => ['label' => 'কন্টেন্ট', 'icon' => 'document-text', 'route' => null, 'param' => null, 'needs_param' => false],
         };
     }
 
     private function getDynamicUrl($model, array $config): ?string
-{
-    $url = null;
+    {
+        $url = null;
 
-    if (method_exists($model, 'url')) {
-        try {
-            $url = $model->url();
-            if (!$this->isValidUrl($url)) {
-                $url = null;
-            }
-        } catch (\Throwable $e) {}
-    }
-
-    if (!$url && !empty($config['route'])) {
-        try {
-            if (!$config['needs_param']) {
-                $url = route($config['route']);
-            } else {
-                $paramValue = $model->slug ?? ($model->id ?? null);
-                if (!empty($paramValue)) {
-                    $url = route($config['route'], [$config['param'] => $paramValue]);
+        if (method_exists($model, 'url')) {
+            try {
+                $url = $model->url();
+                if (! $this->isValidUrl($url)) {
+                    $url = null;
                 }
+            } catch (\Throwable $e) {
             }
-            if (!$this->isValidUrl($url)) {
+        }
+
+        if (! $url && ! empty($config['route'])) {
+            try {
+                if (! $config['needs_param']) {
+                    $url = route($config['route']);
+                } else {
+                    $paramValue = $model->slug ?? ($model->id ?? null);
+                    if (! empty($paramValue)) {
+                        $url = route($config['route'], [$config['param'] => $paramValue]);
+                    }
+                }
+                if (! $this->isValidUrl($url)) {
+                    $url = null;
+                }
+            } catch (\Throwable $e) {
                 $url = null;
             }
-        } catch (\Throwable $e) {
-            $url = null;
         }
+
+        return $url ? $this->toFrontendUrl($url) : null;
     }
 
-    return $url ? $this->toFrontendUrl($url) : null;
-}
+    /**
+     * admin.totthobox.com → totthobox.com
+     */
+    private function toFrontendUrl(string $url): string
+    {
+        $frontend = rtrim(env('FRONTEND_URL', 'https://totthobox.com'), '/');
+        $backend = rtrim(config('app.url'), '/'); // সাধারণত https://admin.totthobox.com
 
-/**
- * admin.totthobox.com → totthobox.com
- */
-private function toFrontendUrl(string $url): string
-{
-    $frontend = rtrim(env('FRONTEND_URL', 'https://totthobox.com'), '/');
-    $backend  = rtrim(config('app.url'), '/'); // সাধারণত https://admin.totthobox.com
+        // Absolute URL হলে domain replace
+        if (str_starts_with($url, 'http://') || str_starts_with($url, 'https://')) {
+            $url = str_replace($backend, $frontend, $url);
+            // backup: যদি APP_URL অন্য কিছু হয়
+            $url = str_replace('https://admin.totthobox.com', $frontend, $url);
+            $url = str_replace('http://admin.totthobox.com', $frontend, $url);
 
-    // Absolute URL হলে domain replace
-    if (str_starts_with($url, 'http://') || str_starts_with($url, 'https://')) {
-        $url = str_replace($backend, $frontend, $url);
-        // backup: যদি APP_URL অন্য কিছু হয়
-        $url = str_replace('https://admin.totthobox.com', $frontend, $url);
-        $url = str_replace('http://admin.totthobox.com', $frontend, $url);
-        return $url;
+            return $url;
+        }
+
+        // Relative path হলে frontend base যোগ
+        return $frontend.'/'.ltrim($url, '/');
     }
-
-    // Relative path হলে frontend base যোগ
-    return $frontend . '/' . ltrim($url, '/');
-}
 }

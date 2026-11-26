@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
-use Illuminate\Http\Request;
-use Illuminate\Http\JsonResponse;
 use App\Http\Controllers\Controller;
-use App\Models\User;
 use App\Http\Resources\UserResource;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class UserController extends Controller
 {
@@ -15,7 +15,7 @@ class UserController extends Controller
         // 'sanctum' গার্ড উল্লেখ করায় সেশন কনফ্লিক্ট হবে না
         $user = $request->user('sanctum');
 
-        if (!$user) {
+        if (! $user) {
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
@@ -28,8 +28,7 @@ class UserController extends Controller
         ]);
     }
 
-
-     /**
+    /**
      * Toggle Block / Unblock User
      *
      * POST /api/users/{user}/block
@@ -39,7 +38,7 @@ class UserController extends Controller
         /** @var User|null $authUser */
         $authUser = $request->user();
 
-        if (!$authUser) {
+        if (! $authUser) {
             return response()->json([
                 'message' => 'Unauthenticated.',
             ], 401);
@@ -69,7 +68,6 @@ class UserController extends Controller
         ], 501);
     }
 
-
     /**
      * Get Block Status
      *
@@ -80,7 +78,7 @@ class UserController extends Controller
         /** @var User|null $authUser */
         $authUser = $request->user();
 
-        if (!$authUser) {
+        if (! $authUser) {
             return response()->json([
                 'message' => 'Unauthenticated.',
             ], 401);
@@ -113,9 +111,9 @@ class UserController extends Controller
             })
             ->when(filled($search), function ($query) use ($search) {
                 $query->whereAny(
-                    ['name', 'email', 'phone', 'slug'],
+                    ['name', 'slug'],
                     'like',
-                    '%' . $search . '%'
+                    '%'.$search.'%'
                 );
             })
             // MariaDB / MySQL nulls-last ordering
@@ -126,7 +124,7 @@ class UserController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => UserResource::collection($users), // or just $users if you don't use Resource
+            'data' => UserResource::collection($users), // or just $users if you don't use Resource
         ]);
     }
 }
