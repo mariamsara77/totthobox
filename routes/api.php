@@ -49,9 +49,11 @@ Route::prefix('v1')->group(function () {
     Route::post('/auth/google/exchange', [GoogleAuthController::class, 'exchange'])->middleware('throttle:10,1');
 
     Route::post('/auth/{provider}/login', [SocialAuthController::class, 'login'])
-        ->whereIn('provider', ['google', 'github', 'facebook', 'twitter']);
+        ->whereIn('provider', ['google', 'github', 'facebook', 'twitter'])
+        ->middleware('throttle:social-auth');
     // routes/api.php
-    Route::post('/auth/github/callback', [SocialAuthController::class, 'githubCallback']);
+    Route::post('/auth/github/callback', [SocialAuthController::class, 'githubCallback'])
+        ->middleware('throttle:social-auth');
 
     Route::prefix('auth')->group(function () {
         Route::post('/register/send-otp', [RegisterController::class, 'sendOtp'])->middleware('throttle:5,1');
@@ -230,7 +232,9 @@ Route::prefix('apps')->group(function () {
     Route::post('/{id}/download', [
         AppResourceController::class,
         'download',
-    ])->whereNumber('id');
+    ])
+        ->whereNumber('id')
+        ->middleware('throttle:app-download');
 
     // Reactions
     Route::post('/{id}/react', [
@@ -297,7 +301,7 @@ Route::prefix('signs')->group(function () {
     Route::get('/{slug}', [SignController::class, 'index']);
 });
 
-Route::prefix('ai')->group(function () {
+Route::middleware(['throttle:ai-api'])->prefix('ai')->group(function () {
 
     // ✅ Guest এবং Auth উভয়ের জন্য উন্মুক্ত রুট
     Route::get('/guest-usage', [ChatController::class, 'guestUsage']);
@@ -419,5 +423,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/notifications', [NotificationController::class, 'clearAll']);
 });
 
-Route::get('/search', [GlobalSearchController::class, 'search']);
-Route::get('/search/meta', [GlobalSearchController::class, 'meta']);
+Route::middleware(['throttle:global-search'])->group(function () {
+    Route::get('/search', [GlobalSearchController::class, 'search']);
+    Route::get('/search/meta', [GlobalSearchController::class, 'meta']);
+});

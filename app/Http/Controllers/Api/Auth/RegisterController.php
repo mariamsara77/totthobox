@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Mail\OtpMail;
+use App\Models\RefreshToken;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -16,7 +17,9 @@ use Throwable;
 class RegisterController extends Controller
 {
     private const OTP_TTL_MINUTES = 10;
+
     private const OTP_VERIFY_ATTEMPTS = 5;
+
     private const OTP_RESEND_SECONDS = 60;
 
     private function normalizedEmail(string $email): string
@@ -26,22 +29,40 @@ class RegisterController extends Controller
 
     private function otpKey(string $email): string
     {
-        return 'register_otp:' . $this->normalizedEmail($email);
+        return 'register_otp:'.$this->normalizedEmail($email);
     }
 
     private function payloadKey(string $email): string
     {
-        return 'register_payload:' . $this->normalizedEmail($email);
+        return 'register_payload:'.$this->normalizedEmail($email);
+    }
+
+    private function otpLength(): int
+    {
+        return max(4, min(8, (int) config('auth.otp_length', 6)));
+    }
+
+    private function generateOtp(): string
+    {
+        $length = $this->otpLength();
+        $max = (10 ** $length) - 1;
+
+        return str_pad((string) random_int(0, $max), $length, '0', STR_PAD_LEFT);
+    }
+
+    private function verifyEmailThrottleKey(string $email): string
+    {
+        return 'register_otp_verify_email:'.$this->normalizedEmail($email);
     }
 
     private function verifyThrottleKey(Request $request, string $email): string
     {
-        return 'register_otp_verify:' . $request->ip() . ':' . $this->normalizedEmail($email);
+        return 'register_otp_verify:'.$request->ip().':'.$this->normalizedEmail($email);
     }
 
     private function sendThrottleKey(Request $request, string $email): string
     {
-        return 'register_otp_send:' . $request->ip() . ':' . $this->normalizedEmail($email);
+        return 'register_otp_send:'.$request->ip().':'.$this->normalizedEmail($email);
     }
 
     public function sendOtp(Request $request)
@@ -73,7 +94,7 @@ class RegisterController extends Controller
             ]);
         }
 
-        $otp = (string) random_int(1000, 9999);
+        $otp = $this->generateOtp();
 
         Cache::put($this->otpKey($email), $otp, now()->addMinutes(self::OTP_TTL_MINUTES));
         Cache::put($this->payloadKey($email), [
@@ -128,7 +149,7 @@ class RegisterController extends Controller
             ]);
         }
 
-        $otp = (string) random_int(1000, 9999);
+        $otp = $this->generateOtp();
         Cache::put($this->otpKey($email), $otp, now()->addMinutes(self::OTP_TTL_MINUTES));
 
         try {
@@ -150,82 +171,102 @@ class RegisterController extends Controller
 
     public function verifyAndRegister(Request $request)
     {
+        $otpLength = $this->otpLength();
+
         $validated = $request->validate([
             'email' => ['required', 'email'],
-            'otp' => ['required', 'digits:4'],
+            'otp' => ['required', 'digits:'.$otpLength],
         ], [
             'email.required' => 'ইমেইল দিতে হবে।',
             'otp.required' => 'ভেরিফিকেশন কোড দিতে হবে।',
-            'otp.digits' => 'ভেরিফিকেশন কোড ৪ সংখ্যার হতে হবে।',
+            'otp.digits' => "ভেরিফিকেশন কোড {$otpLength} সংখ্যার হতে হবে।",
         ]);
 
         $email = $this->normalizedEmail($validated['email']);
         $verifyKey = $this->verifyThrottleKey($request, $email);
+        $emailVerifyKey = $this->verifyEmailThrottleKey($email);
 
-        if (RateLimiter::tooManyAttempts($verifyKey, self::OTP_VERIFY_ATTEMPTS)) {
+        if (
+            RateLimiter::tooManyAttempts($verifyKey, self::OTP_VERIFY_ATTEMPTS)
+            || RateLimiter::tooManyAttempts($emailVerifyKey, self::OTP_VERIFY_ATTEMPTS)
+        ) {
+            $retryAfter = max(
+                RateLimiter::availableIn($verifyKey),
+                RateLimiter::availableIn($emailVerifyKey)
+            );
+
             return response()->json([
                 'message' => 'অনেকবার ভুল কোড দেওয়া হয়েছে। কিছুক্ষণ পরে আবার চেষ্টা করুন।',
             ], 429, [
-                'Retry-After' => (string) RateLimiter::availableIn($verifyKey),
+                'Retry-After' => (string) $retryAfter,
             ]);
         }
 
-        $cachedOtp = Cache::get($this->otpKey($email));
-        $payload = Cache::get($this->payloadKey($email));
+        return Cache::lock('register_verify_lock:'.$email, 10)->block(5, function () use ($request, $validated, $email, $verifyKey, $emailVerifyKey) {
+            if (User::whereRaw('LOWER(email) = ?', [$email])->exists()) {
+                throw ValidationException::withMessages([
+                    'email' => ['এই ইমেইল দিয়ে ইতিমধ্যে অ্যাকাউন্ট আছে।'],
+                ]);
+            }
 
-        if (! $cachedOtp || ! $payload) {
-            throw ValidationException::withMessages([
-                'otp' => ['কোডের মেয়াদ শেষ হয়ে গেছে, আবার চেষ্টা করুন।'],
+            $cachedOtp = Cache::get($this->otpKey($email));
+            $payload = Cache::get($this->payloadKey($email));
+
+            if (! $cachedOtp || ! $payload) {
+                throw ValidationException::withMessages([
+                    'otp' => ['কোডের মেয়াদ শেষ হয়ে গেছে, আবার চেষ্টা করুন।'],
+                ]);
+            }
+
+            if (! hash_equals((string) $cachedOtp, (string) $validated['otp'])) {
+                RateLimiter::hit($verifyKey, self::OTP_TTL_MINUTES * 60);
+                RateLimiter::hit($emailVerifyKey, self::OTP_TTL_MINUTES * 60);
+
+                throw ValidationException::withMessages([
+                    'otp' => ['কোডটি সঠিক নয়।'],
+                ]);
+            }
+
+            RateLimiter::clear($verifyKey);
+            RateLimiter::clear($emailVerifyKey);
+            Cache::forget($this->otpKey($email));
+            Cache::forget($this->payloadKey($email));
+
+            $user = User::create([
+                'name' => $payload['name'],
+                'email' => $email,
+                'password' => $payload['password'],
+                'email_verified_at' => now(),
+                'status' => 'active',
             ]);
-        }
 
-        if (! hash_equals((string) $cachedOtp, (string) $validated['otp'])) {
-            RateLimiter::hit($verifyKey, self::OTP_TTL_MINUTES * 60);
+            if (method_exists($user, 'assignRole')) {
+                $user->assignRole('user');
+            }
 
-            throw ValidationException::withMessages([
-                'otp' => ['কোডটি সঠিক নয়।'],
+            $fingerprint = substr(
+                md5($request->userAgent().$request->ip()),
+                0,
+                12
+            );
+
+            $user->tokens()
+                ->where('name', 'web_register_'.$fingerprint)
+                ->delete();
+
+            $accessToken = $user
+                ->createToken('web_register_'.$fingerprint)
+                ->plainTextToken;
+
+            $refreshToken = RefreshToken::issue($user, $fingerprint);
+
+            return response()->json([
+                'success' => true,
+                'message' => 'অ্যাকাউন্ট তৈরি হয়েছে।',
+                'access_token' => $accessToken,
+                'refresh_token' => $refreshToken,
+                'user' => $user->only(['id', 'name', 'email', 'slug', 'avatar_url']),
             ]);
-        }
-
-        RateLimiter::clear($verifyKey);
-
-        $user = User::create([
-            'name' => $payload['name'],
-            'email' => $email,
-            'password' => $payload['password'],
-            'email_verified_at' => now(),
-            'status' => 'active',
-        ]);
-
-        if (method_exists($user, 'assignRole')) {
-            $user->assignRole('user');
-        }
-
-        Cache::forget($this->otpKey($email));
-        Cache::forget($this->payloadKey($email));
-
-        $fingerprint = substr(
-            md5($request->userAgent() . $request->ip()),
-            0,
-            12
-        );
-
-        $user->tokens()
-            ->where('name', 'web_register_' . $fingerprint)
-            ->delete();
-
-        $accessToken = $user
-            ->createToken('web_register_' . $fingerprint)
-            ->plainTextToken;
-
-        $refreshToken = \App\Models\RefreshToken::issue($user, $fingerprint);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'অ্যাকাউন্ট তৈরি হয়েছে।',
-            'access_token' => $accessToken,
-            'refresh_token' => $refreshToken,
-            'user' => $user->only(['id', 'name', 'email', 'slug', 'avatar_url']),
-        ]);
+        });
     }
 }

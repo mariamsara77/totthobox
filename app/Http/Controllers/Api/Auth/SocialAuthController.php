@@ -3,18 +3,19 @@
 namespace App\Http\Controllers\Api\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Models\RefreshToken;
-use App\Models\User;
+use App\Services\SocialLoginService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Str;
 use Throwable;
 
 class SocialAuthController extends Controller
 {
+    public function __construct(
+        private readonly SocialLoginService $socialLoginService
+    ) {}
+
     public function githubCallback(Request $request): JsonResponse
     {
         $request->validate([
@@ -65,7 +66,7 @@ class SocialAuthController extends Controller
                 ], 401);
             }
 
-            $user = $this->findOrCreateSocialUser('github', $payload);
+            $user = $this->socialLoginService->findOrCreateUser('github', $payload);
 
             if (! empty($user->status) && $user->status !== 'active') {
                 return response()->json([
@@ -73,7 +74,7 @@ class SocialAuthController extends Controller
                 ], 403);
             }
 
-            return $this->tokenResponse($user, $request);
+            return $this->socialLoginService->issueTokenResponse($user, $request, 'web_social_', 16);
         } catch (Throwable $e) {
             Log::error('Github Callback Error', [
                 'message' => $e->getMessage(),
@@ -107,7 +108,7 @@ class SocialAuthController extends Controller
                 ], 401);
             }
 
-            $user = $this->findOrCreateSocialUser($provider, $payload);
+            $user = $this->socialLoginService->findOrCreateUser($provider, $payload);
 
             if (! empty($user->status) && $user->status !== 'active') {
                 return response()->json([
@@ -115,7 +116,7 @@ class SocialAuthController extends Controller
                 ], 403);
             }
 
-            return $this->tokenResponse($user, $request);
+            return $this->socialLoginService->issueTokenResponse($user, $request, 'web_social_', 16);
         } catch (Throwable $e) {
             Log::error(ucfirst($provider).' Auth Error', [
                 'message' => $e->getMessage(),
@@ -127,75 +128,19 @@ class SocialAuthController extends Controller
         }
     }
 
-    private function findOrCreateSocialUser(string $provider, array $payload): User
-    {
-        $socialId = (string) $payload['id'];
-        $email = ! empty($payload['email']) ? strtolower(trim($payload['email'])) : null;
-        $providerIdColumn = $provider.'_id'; // google_id, github_id, facebook_id, twitter_id
-
-        return DB::transaction(function () use ($payload, $email, $socialId, $providerIdColumn): User {
-            $user = User::where($providerIdColumn, $socialId)->first();
-
-            if (! $user && $email) {
-                $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
-            }
-
-            if ($user) {
-                $user->forceFill([
-                    $providerIdColumn => $user->$providerIdColumn ?: $socialId,
-                    'email_verified_at' => $user->email_verified_at ?? ($email ? now() : null),
-                    'status' => $user->status ?: 'active',
-                    'avatar' => $user->avatar ?: ($payload['avatar'] ?? null),
-                    'name' => $user->name ?: ($payload['name'] ?? 'User'),
-                ])->save();
-
-                return $user;
-            }
-
-            $user = User::create([
-                'name' => $payload['name'] ?? 'User',
-                'email' => $email, // can be null
-                $providerIdColumn => $socialId,
-                'avatar' => $payload['avatar'] ?? null,
-                'email_verified_at' => $email ? now() : null,
-                'password' => bcrypt(Str::random(40)),
-                'status' => 'active',
-            ]);
-
-            if (method_exists($user, 'assignRole')) {
-                $user->assignRole('user');
-            }
-
-            return $user;
-        });
-    }
-
     // ────────────────────────────────────────────────
     // Provider Fetchers
     // ────────────────────────────────────────────────
 
     private function fetchGoogleUser(string $token): ?array
     {
-        $res = Http::acceptJson()
-            ->get('https://www.googleapis.com/oauth2/v3/userinfo', [
-                'access_token' => $token,
-            ]);
-
-        if ($res->failed()) {
-            return null;
-        }
-
-        return [
-            'id' => $res->json('sub'),
-            'email' => $res->json('email'),
-            'name' => $res->json('name'),
-            'avatar' => $res->json('picture'),
-        ];
+        return $this->socialLoginService->fetchGoogleUser($token);
     }
 
     private function fetchGithubUser(string $token): ?array
     {
-        $res = Http::withToken($token)
+        $res = Http::timeout(5)
+            ->withToken($token)
             ->acceptJson()
             ->get('https://api.github.com/user');
 
@@ -207,7 +152,8 @@ class SocialAuthController extends Controller
 
         // GitHub often hides email → fetch primary verified email
         if (! $email) {
-            $emailsRes = Http::withToken($token)
+            $emailsRes = Http::timeout(5)
+                ->withToken($token)
                 ->acceptJson()
                 ->get('https://api.github.com/user/emails');
 
@@ -231,7 +177,8 @@ class SocialAuthController extends Controller
 
     private function fetchFacebookUser(string $token): ?array
     {
-        $res = Http::acceptJson()
+        $res = Http::timeout(5)
+            ->acceptJson()
             ->get('https://graph.facebook.com/v19.0/me', [
                 'fields' => 'id,name,email,picture.type(large)',
                 'access_token' => $token,
@@ -252,7 +199,8 @@ class SocialAuthController extends Controller
     private function fetchTwitterUser(string $token): ?array
     {
         // X API v2 – email is rarely available
-        $res = Http::withToken($token)
+        $res = Http::timeout(5)
+            ->withToken($token)
             ->acceptJson()
             ->get('https://api.twitter.com/2/users/me', [
                 'user.fields' => 'profile_image_url,name,username',
@@ -274,34 +222,5 @@ class SocialAuthController extends Controller
             'name' => $data['name'] ?? $data['username'] ?? null,
             'avatar' => $data['profile_image_url'] ?? null,
         ];
-    }
-
-    // ────────────────────────────────────────────────
-    // Token Response
-    // ────────────────────────────────────────────────
-
-    private function tokenResponse(User $user, Request $request): JsonResponse
-    {
-        $fingerprint = substr(md5($request->userAgent().$request->ip()), 0, 16);
-
-        // Remove previous token of same device/browser
-        $user->tokens()
-            ->where('name', 'web_social_'.$fingerprint)
-            ->delete();
-
-        $accessToken = $user->createToken('web_social_'.$fingerprint)->plainTextToken;
-        $refreshToken = RefreshToken::issue($user, $fingerprint);
-
-        return response()->json([
-            'access_token' => $accessToken,
-            'refresh_token' => $refreshToken,
-            'user' => $user->only([
-                'id',
-                'name',
-                'email',
-                'slug',
-                'avatar_url',
-            ]),
-        ]);
     }
 }

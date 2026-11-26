@@ -2,13 +2,16 @@
 
 namespace App\Providers;
 
-use App\Models\User;
 use App\Listeners\LogWebPushFailure;
-use NotificationChannels\WebPush\Events\NotificationSendingFailed;
+use App\Models\User;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use NotificationChannels\WebPush\Events\NotificationSendingFailed;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -29,6 +32,49 @@ class AppServiceProvider extends ServiceProvider
 
         // Eloquent Strict Mode (Only for Non-Production)
         $this->configureEloquent();
+
+        $this->configureRateLimiters();
+    }
+
+    /**
+     * Configure named API rate limiters.
+     */
+    private function configureRateLimiters(): void
+    {
+        RateLimiter::for('ai-api', function (Request $request) {
+            $user = $request->user('sanctum') ?? $request->user();
+            if ($user) {
+                return Limit::perMinute(20)->by('ai-user:'.$user->id);
+            }
+
+            $visitorId = trim((string) (
+                $request->header('X-Visitor-Id')
+                ?: $request->query('visitor_id')
+                ?: $request->input('visitor_id', '')
+            ));
+
+            return Limit::perMinute(20)->by('ai-guest:'.$request->ip().':'.$visitorId);
+        });
+
+        RateLimiter::for('social-auth', function (Request $request) {
+            return Limit::perMinute(10)->by('social-auth:'.$request->ip());
+        });
+
+        RateLimiter::for('global-search', function (Request $request) {
+            $user = $request->user('sanctum') ?? $request->user();
+
+            return Limit::perMinute(60)->by(
+                $user ? 'search-user:'.$user->id : 'search-ip:'.$request->ip()
+            );
+        });
+
+        RateLimiter::for('app-download', function (Request $request) {
+            $user = $request->user('sanctum') ?? $request->user();
+
+            return Limit::perMinute(30)->by(
+                $user ? 'download-user:'.$user->id : 'download-ip:'.$request->ip()
+            );
+        });
     }
 
     /**
