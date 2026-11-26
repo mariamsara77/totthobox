@@ -39,7 +39,6 @@ return [
         'key' => env('HOLIDAY_API_KEY'),
     ],
 
-
     'google' => [
         // Existing Google OAuth configuration
         'client_id' => env('GOOGLE_CLIENT_ID'),
@@ -74,12 +73,17 @@ return [
         ))),
     ],
 
-
     'facebook' => [
         'client_id' => env('FACEBOOK_CLIENT_ID'),
         'client_secret' => env('FACEBOOK_CLIENT_SECRET'),
         'redirect' => env('FACEBOOK_REDIRECT'),
         'app_id' => env('FACEBOOK_APP_ID'),
+    ],
+
+    'github' => [
+        'client_id' => env('GITHUB_CLIENT_ID'),
+        'client_secret' => env('GITHUB_CLIENT_SECRET'),
+        'redirect' => env('GITHUB_REDIRECT_URI'),
     ],
 
     'news_scraper' => [

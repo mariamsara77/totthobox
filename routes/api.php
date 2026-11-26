@@ -1,47 +1,45 @@
 <?php
 
 use App\Http\Controllers\Api\ActivitySyncController;
-use App\Http\Controllers\Api\TrackingController;
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AnalyticsController;
-use App\Http\Controllers\Api\MessageController;
-use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\AppResourceController;
+use App\Http\Controllers\Api\Auth\AccountController;
+use App\Http\Controllers\Api\Auth\AuthController;
+use App\Http\Controllers\Api\Auth\ForgotPasswordController;
+use App\Http\Controllers\Api\Auth\GoogleAuthController;
+use App\Http\Controllers\Api\Auth\NewPasswordController;
+use App\Http\Controllers\Api\Auth\PasswordController;
+use App\Http\Controllers\Api\Auth\ProfileController;
+use App\Http\Controllers\Api\Auth\RegisterController;
+use App\Http\Controllers\Api\Auth\SocialAuthController;
+use App\Http\Controllers\Api\Auth\SwitchProfileController;
+use App\Http\Controllers\Api\BasicIslamController;
+use App\Http\Controllers\Api\ChatController;
+use App\Http\Controllers\Api\ContactController;
+use App\Http\Controllers\Api\ContactUsController;
+use App\Http\Controllers\Api\DowaController;
+use App\Http\Controllers\Api\EstablishmentBdController;
+use App\Http\Controllers\Api\GlobalSearchController;
+use App\Http\Controllers\Api\HistoryBdController;
 use App\Http\Controllers\Api\HolidayCalendarController;
 use App\Http\Controllers\Api\HolidayController;
-use App\Http\Controllers\Api\AppResourceController;
-use App\Http\Controllers\Api\SidebarController;
-use App\Http\Controllers\Api\ContactController;
-use App\Http\Controllers\Api\IntroBdController;
-use App\Http\Controllers\Api\TourismBdController;
-use App\Http\Controllers\Api\HistoryBdController;
-use App\Http\Controllers\Api\EstablishmentBdController;
-use App\Http\Controllers\Api\PersonController;
-use App\Http\Controllers\Api\BasicIslamController;
-use App\Http\Controllers\Api\DowaController;
-use App\Http\Controllers\Api\SignController;
-use App\Http\Controllers\Api\ChatController;
-use App\Http\Controllers\Api\UserPublicProfileController;
-use App\Http\Controllers\Api\UserController;
-use App\Http\Controllers\Api\GlobalSearchController;
 // All Auth API Controller
-use App\Http\Controllers\Api\Auth\AuthController;
-use App\Http\Controllers\Api\Auth\GoogleAuthController;
-use App\Http\Controllers\Api\Auth\RegisterController;
-use App\Http\Controllers\Api\Auth\ForgotPasswordController;
-use App\Http\Controllers\Api\Auth\NewPasswordController;
-use App\Http\Controllers\Api\Auth\SwitchProfileController;
-// Profile manage controllers
-use App\Http\Controllers\Api\Auth\ProfileController;
-use App\Http\Controllers\Api\Auth\PasswordController;
-use App\Http\Controllers\Api\Auth\AccountController;
-use App\Http\Controllers\Api\Auth\SocialAuthController;
-use App\Http\Controllers\Api\PublicProfileController;
-use Illuminate\Support\Facades\Broadcast;
-use App\Http\Controllers\Api\ContactUsController;
+use App\Http\Controllers\Api\IntroBdController;
+use App\Http\Controllers\Api\MessageController;
 use App\Http\Controllers\Api\NewsController;
-
-
-
+use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\PersonController;
+use App\Http\Controllers\Api\PublicProfileController;
+// Profile manage controllers
+use App\Http\Controllers\Api\SidebarController;
+use App\Http\Controllers\Api\SignController;
+use App\Http\Controllers\Api\TourismBdController;
+use App\Http\Controllers\Api\TrackingController;
+use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\UserPublicProfileController;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Broadcast;
+use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
 
@@ -72,8 +70,8 @@ Route::prefix('v1')->group(function () {
     });
 });
 
-Route::post('/broadcasting/auth', function (\Illuminate\Http\Request $request) {
-    return \Illuminate\Support\Facades\Broadcast::auth($request);
+Route::post('/broadcasting/auth', function (Request $request) {
+    return Broadcast::auth($request);
 })->middleware('auth:sanctum');
 
 Route::post('/contact', [ContactUsController::class, 'store']);
@@ -102,7 +100,6 @@ Route::middleware(['throttle:120,1'])->prefix('tracking')->group(function () {
     Route::post('sync-pwa', [TrackingController::class, 'syncPwaStatus']);
     Route::post('sync', [ActivitySyncController::class, 'sync']);
 });
-
 
 Route::prefix('intro-bd')->group(function () {
     Route::get('/', [IntroBdController::class, 'index']);
@@ -251,7 +248,6 @@ Route::prefix('apps')->group(function () {
         ->middleware('auth:sanctum');
 });
 
-
 // Contact APIs
 Route::prefix('contacts')->group(function () {
     Route::get('/categories/{slug}', [ContactController::class, 'category']);
@@ -328,11 +324,7 @@ Route::prefix('sidebar')->group(function () {
     Route::get('/software-platforms', [SidebarController::class, 'softwarePlatforms']);
 });
 
-
 Route::get('/users/{slug}/profile', [UserPublicProfileController::class, 'show']);
-
-
-
 
 Route::prefix('v1')->group(function () {
 
@@ -375,7 +367,6 @@ Route::prefix('v1')->group(function () {
     });
 });
 
-
 /*
 |--------------------------------------------------------------------------
 | Auth Routes
@@ -389,7 +380,6 @@ Route::prefix('auth')->group(function () {
     Route::post('/register/verify', [RegisterController::class, 'verifyAndRegister'])->middleware('throttle:10,1');
     Route::post('/register/resend-otp', [RegisterController::class, 'resendOtp'])->middleware('throttle:3,1');
 });
-
 
 Route::middleware('auth:sanctum')->group(function () {
     // Conversation users (sorted by last message)
@@ -414,8 +404,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/messages/{user}/read', [MessageController::class, 'markAsRead']);
 
     // Block / Unblock
-    Route::post('/users/{user}/block', [UserController::class, 'toggleBlock']);
-    Route::get('/users/{user}/block-status', [UserController::class, 'blockStatus']);
+    Route::post('/users/{user}/block', [MessageController::class, 'toggleBlock']);
+    Route::get('/users/{user}/block-status', [MessageController::class, 'getBlockStatus']);
 
     Route::get('/users/search', [UserController::class, 'search'])
         ->name('api.users.search');
@@ -428,7 +418,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/notifications/mark-all-read', [NotificationController::class, 'markAllAsRead']);
     Route::delete('/notifications', [NotificationController::class, 'clearAll']);
 });
-
 
 Route::get('/search', [GlobalSearchController::class, 'search']);
 Route::get('/search/meta', [GlobalSearchController::class, 'meta']);

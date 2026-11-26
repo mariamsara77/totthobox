@@ -14,6 +14,7 @@ use App\Models\Message;
 use App\Models\User;
 use App\Notifications\NewMessageNotification;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 
 class MessageController extends Controller
@@ -48,6 +49,29 @@ class MessageController extends Controller
                 return max($lastSent, $lastReceived);
             })
             ->values();
+
+        return response()->json(ChatUserResource::collection($users)->resolve());
+    }
+
+    public function onlineUsers(Request $request)
+    {
+        $authId = $request->user()->id;
+
+        $users = Cache::remember("messages:online:{$authId}", 30, function () use ($authId) {
+            return User::query()
+                ->where('id', '!=', $authId)
+                ->where(function ($q) {
+                    $q->whereNull('status')->orWhere('status', 'active');
+                })
+                ->where('last_active_at', '>', now()->subMinutes(5))
+                ->whereDoesntHave('roles', function ($q) {
+                    $q->whereIn('name', ['Admin', 'Super Admin']);
+                })
+                ->with('media')
+                ->orderByDesc('last_active_at')
+                ->limit(50)
+                ->get();
+        });
 
         return response()->json(ChatUserResource::collection($users)->resolve());
     }
@@ -203,12 +227,22 @@ class MessageController extends Controller
             ->where('blocked_user_id', $user->id)
             ->exists();
 
-        return response()->json(['blocked' => $isBlocked]);
+        return response()->json([
+            'success' => true,
+            'blocked' => $isBlocked,
+        ]);
     }
 
     public function toggleBlock(Request $request, User $user)
     {
         $authId = $request->user()->id;
+
+        if ($authId === $user->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'You cannot block yourself.',
+            ], 422);
+        }
 
         $block = Block::where('user_id', $authId)
             ->where('blocked_user_id', $user->id)
@@ -217,7 +251,11 @@ class MessageController extends Controller
         if ($block) {
             $block->delete();
 
-            return response()->json(['blocked' => false, 'message' => 'Unblocked successfully']);
+            return response()->json([
+                'success' => true,
+                'blocked' => false,
+                'message' => 'Unblocked successfully',
+            ]);
         }
 
         Block::create([
@@ -225,6 +263,10 @@ class MessageController extends Controller
             'blocked_user_id' => $user->id,
         ]);
 
-        return response()->json(['blocked' => true, 'message' => 'Blocked successfully']);
+        return response()->json([
+            'success' => true,
+            'blocked' => true,
+            'message' => 'Blocked successfully',
+        ]);
     }
 }
