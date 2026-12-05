@@ -2,11 +2,11 @@
 
 namespace App\Http\Controllers\Api;
 
-use Illuminate\Http\Request;
-use Illuminate\Http\JsonResponse;
 use App\Http\Controllers\Controller;
-use App\Models\User;
 use App\Http\Resources\UserResource;
+use App\Models\User;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
 
 class UserController extends Controller
 {
@@ -15,7 +15,7 @@ class UserController extends Controller
         // 'sanctum' গার্ড উল্লেখ করায় সেশন কনফ্লিক্ট হবে না
         $user = $request->user('sanctum');
 
-        if (!$user) {
+        if (! $user) {
             return response()->json(['message' => 'Unauthenticated'], 401);
         }
 
@@ -26,75 +26,6 @@ class UserController extends Controller
             'avatar_url' => $user->avatar_url ?? $user->avatar ?? null,
             'slug' => $user->slug ?? null,
         ]);
-    }
-
-
-     /**
-     * Toggle Block / Unblock User
-     *
-     * POST /api/users/{user}/block
-     */
-    public function toggleBlock(Request $request, User $user)
-    {
-        /** @var User|null $authUser */
-        $authUser = $request->user();
-
-        if (!$authUser) {
-            return response()->json([
-                'message' => 'Unauthenticated.',
-            ], 401);
-        }
-
-        // Cannot block yourself
-        if ($authUser->id === $user->id) {
-            return response()->json([
-                'message' => 'You cannot block yourself.',
-            ], 422);
-        }
-
-        /*
-         * IMPORTANT:
-         *
-         * এখানে তোমার existing block storage logic বসবে।
-         *
-         * User model-এ বর্তমানে block সম্পর্কিত কোনো field
-         * বা relationship নেই।
-         *
-         * তাই এখানে নতুন UserBlock model ধরে নেওয়া হচ্ছে না।
-         */
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Block system is not configured yet.',
-        ], 501);
-    }
-
-
-    /**
-     * Get Block Status
-     *
-     * GET /api/users/{user}/block-status
-     */
-    public function blockStatus(Request $request, User $user)
-    {
-        /** @var User|null $authUser */
-        $authUser = $request->user();
-
-        if (!$authUser) {
-            return response()->json([
-                'message' => 'Unauthenticated.',
-            ], 401);
-        }
-
-        /*
-         * User model-এ বর্তমানে block সম্পর্কিত কোনো
-         * field / relationship নেই।
-         */
-
-        return response()->json([
-            'success' => true,
-            'blocked' => false,
-        ], 200);
     }
 
     public function search(Request $request)
@@ -113,9 +44,9 @@ class UserController extends Controller
             })
             ->when(filled($search), function ($query) use ($search) {
                 $query->whereAny(
-                    ['name', 'email', 'phone', 'slug'],
+                    ['name', 'slug'],
                     'like',
-                    '%' . $search . '%'
+                    '%'.$search.'%'
                 );
             })
             // MariaDB / MySQL nulls-last ordering
@@ -126,7 +57,7 @@ class UserController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => UserResource::collection($users), // or just $users if you don't use Resource
+            'data' => UserResource::collection($users), // or just $users if you don't use Resource
         ]);
     }
 }

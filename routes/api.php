@@ -1,47 +1,55 @@
 <?php
 
 use App\Http\Controllers\Api\ActivitySyncController;
-use App\Http\Controllers\Api\TrackingController;
-use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\AnalyticsController;
-use App\Http\Controllers\Api\MessageController;
-use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\AppResourceController;
+use App\Http\Controllers\Api\Auth\AccountController;
+use App\Http\Controllers\Api\Auth\AuthController;
+use App\Http\Controllers\Api\Auth\ForgotPasswordController;
+use App\Http\Controllers\Api\Auth\GoogleAuthController;
+use App\Http\Controllers\Api\Auth\NewPasswordController;
+use App\Http\Controllers\Api\Auth\PasswordController;
+use App\Http\Controllers\Api\Auth\ProfileController;
+use App\Http\Controllers\Api\Auth\RegisterController;
+use App\Http\Controllers\Api\Auth\SocialAuthController;
+use App\Http\Controllers\Api\Auth\SwitchProfileController;
+use App\Http\Controllers\Api\BasicIslamController;
+use App\Http\Controllers\Api\ChatController;
+use App\Http\Controllers\Api\ContactController;
+use App\Http\Controllers\Api\ContactUsController;
+use App\Http\Controllers\Api\DowaController;
+use App\Http\Controllers\Api\EstablishmentBdController;
+use App\Http\Controllers\Api\GlobalSearchController;
+use App\Http\Controllers\Api\HistoryBdController;
 use App\Http\Controllers\Api\HolidayCalendarController;
 use App\Http\Controllers\Api\HolidayController;
-use App\Http\Controllers\Api\AppResourceController;
-use App\Http\Controllers\Api\SidebarController;
-use App\Http\Controllers\Api\ContactController;
-use App\Http\Controllers\Api\IntroBdController;
-use App\Http\Controllers\Api\TourismBdController;
-use App\Http\Controllers\Api\HistoryBdController;
-use App\Http\Controllers\Api\EstablishmentBdController;
-use App\Http\Controllers\Api\PersonController;
-use App\Http\Controllers\Api\BasicIslamController;
-use App\Http\Controllers\Api\DowaController;
-use App\Http\Controllers\Api\SignController;
-use App\Http\Controllers\Api\ChatController;
-use App\Http\Controllers\Api\UserPublicProfileController;
-use App\Http\Controllers\Api\UserController;
-use App\Http\Controllers\Api\GlobalSearchController;
+//community and blog controllers
+use App\Http\Controllers\Api\CommunityAnswerController;
+use App\Http\Controllers\Api\CommunityPostController;
+use App\Http\Controllers\Api\CommunityVoteController;
+
+use App\Http\Controllers\Api\CommentController;
+use App\Http\Controllers\Api\CreatorController;
+use Spatie\ResponseCache\Middlewares\DoNotCacheResponse;
 // All Auth API Controller
-use App\Http\Controllers\Api\Auth\AuthController;
-use App\Http\Controllers\Api\Auth\GoogleAuthController;
-use App\Http\Controllers\Api\Auth\RegisterController;
-use App\Http\Controllers\Api\Auth\ForgotPasswordController;
-use App\Http\Controllers\Api\Auth\NewPasswordController;
-use App\Http\Controllers\Api\Auth\SwitchProfileController;
-// Profile manage controllers
-use App\Http\Controllers\Api\Auth\ProfileController;
-use App\Http\Controllers\Api\Auth\PasswordController;
-use App\Http\Controllers\Api\Auth\AccountController;
-use App\Http\Controllers\Api\Auth\SocialAuthController;
-use App\Http\Controllers\Api\PublicProfileController;
-use Illuminate\Support\Facades\Broadcast;
-use App\Http\Controllers\Api\ContactUsController;
+use App\Http\Controllers\Api\IntroBdController;
+use App\Http\Controllers\Api\MessageController;
+use App\Http\Controllers\Api\MyCommunityPostController;
 use App\Http\Controllers\Api\NewsController;
-
-
-
+use App\Http\Controllers\Api\NotificationController;
+use App\Http\Controllers\Api\PersonController;
+use App\Http\Controllers\Api\PublicProfileController;
+// Profile manage controllers
+use App\Http\Controllers\Api\SidebarController;
+use App\Http\Controllers\Api\SignController;
+use App\Http\Controllers\Api\TourismBdController;
+use App\Http\Controllers\Api\TrackingController;
+use App\Http\Controllers\Api\UserController;
+use App\Http\Controllers\Api\UserPublicProfileController;
+use App\Http\Controllers\Api\ViewController;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Broadcast;
+use Illuminate\Support\Facades\Route;
 
 Route::prefix('v1')->group(function () {
 
@@ -51,9 +59,11 @@ Route::prefix('v1')->group(function () {
     Route::post('/auth/google/exchange', [GoogleAuthController::class, 'exchange'])->middleware('throttle:10,1');
 
     Route::post('/auth/{provider}/login', [SocialAuthController::class, 'login'])
-        ->whereIn('provider', ['google', 'github', 'facebook', 'twitter']);
+        ->whereIn('provider', ['google', 'github', 'facebook', 'twitter'])
+        ->middleware('throttle:social-auth');
     // routes/api.php
-    Route::post('/auth/github/callback', [SocialAuthController::class, 'githubCallback']);
+    Route::post('/auth/github/callback', [SocialAuthController::class, 'githubCallback'])
+        ->middleware('throttle:social-auth');
 
     Route::prefix('auth')->group(function () {
         Route::post('/register/send-otp', [RegisterController::class, 'sendOtp'])->middleware('throttle:5,1');
@@ -72,8 +82,8 @@ Route::prefix('v1')->group(function () {
     });
 });
 
-Route::post('/broadcasting/auth', function (\Illuminate\Http\Request $request) {
-    return \Illuminate\Support\Facades\Broadcast::auth($request);
+Route::post('/broadcasting/auth', function (Request $request) {
+    return Broadcast::auth($request);
 })->middleware('auth:sanctum');
 
 Route::post('/contact', [ContactUsController::class, 'store']);
@@ -97,12 +107,11 @@ Route::prefix('holidays')->group(function () {
     // Single (সবচেয়ে শেষে রাখো)
     Route::get('/{slug}', [HolidayController::class, 'show']);
 });
-Route::middleware(['throttle:120,1'])->prefix('tracking')->group(function () {
+Route::middleware(['throttle:tracking'])->prefix('tracking')->group(function () {
     Route::post('event', [TrackingController::class, 'trackEvent']);
     Route::post('sync-pwa', [TrackingController::class, 'syncPwaStatus']);
     Route::post('sync', [ActivitySyncController::class, 'sync']);
 });
-
 
 Route::prefix('intro-bd')->group(function () {
     Route::get('/', [IntroBdController::class, 'index']);
@@ -205,52 +214,25 @@ Route::prefix('people')->group(function () {
 });
 
 Route::prefix('apps')->group(function () {
-    // Software list
-    Route::get('/', [
-        AppResourceController::class,
-        'index',
-    ]);
+    Route::get('/', [AppResourceController::class, 'index']);
+    Route::get('/creators', [AppResourceController::class, 'creators']);
 
-    // All software creators
-    Route::get('/creators', [
-        AppResourceController::class,
-        'creators',
-    ]);
+    Route::get('/{id}/creators', [AppResourceController::class, 'appCreators'])->whereNumber('id');
+    Route::post('/{id}/download', [AppResourceController::class, 'download'])
+        ->whereNumber('id')
+        ->middleware('throttle:app-download');
 
-    // Single software
-    Route::get('/{slug}', [
-        AppResourceController::class,
-        'show',
-    ]);
-
-    // Creators of a specific software
-    Route::get('/{id}/creators', [
-        AppResourceController::class,
-        'appCreators',
-    ])->whereNumber('id');
-
-    // Official source only — never serves local files
-    Route::post('/{id}/download', [
-        AppResourceController::class,
-        'download',
-    ])->whereNumber('id');
-
-    // Reactions
-    Route::post('/{id}/react', [
-        AppResourceController::class,
-        'react',
-    ])
+    Route::post('/{id}/react', [AppResourceController::class, 'react'])
         ->whereNumber('id')
         ->middleware('auth:sanctum');
 
-    Route::get('/{id}/reaction-status', [
-        AppResourceController::class,
-        'reactionStatus',
-    ])
+    Route::get('/{id}/reaction-status', [AppResourceController::class, 'reactionStatus'])
         ->whereNumber('id')
         ->middleware('auth:sanctum');
+
+    // {slug} সবসময় শেষে
+    Route::get('/{slug}', [AppResourceController::class, 'show']);
 });
-
 
 // Contact APIs
 Route::prefix('contacts')->group(function () {
@@ -301,7 +283,7 @@ Route::prefix('signs')->group(function () {
     Route::get('/{slug}', [SignController::class, 'index']);
 });
 
-Route::prefix('ai')->group(function () {
+Route::middleware(['throttle:ai-api'])->prefix('ai')->group(function () {
 
     // ✅ Guest এবং Auth উভয়ের জন্য উন্মুক্ত রুট
     Route::get('/guest-usage', [ChatController::class, 'guestUsage']);
@@ -328,11 +310,7 @@ Route::prefix('sidebar')->group(function () {
     Route::get('/software-platforms', [SidebarController::class, 'softwarePlatforms']);
 });
 
-
 Route::get('/users/{slug}/profile', [UserPublicProfileController::class, 'show']);
-
-
-
 
 Route::prefix('v1')->group(function () {
 
@@ -375,7 +353,6 @@ Route::prefix('v1')->group(function () {
     });
 });
 
-
 /*
 |--------------------------------------------------------------------------
 | Auth Routes
@@ -389,7 +366,6 @@ Route::prefix('auth')->group(function () {
     Route::post('/register/verify', [RegisterController::class, 'verifyAndRegister'])->middleware('throttle:10,1');
     Route::post('/register/resend-otp', [RegisterController::class, 'resendOtp'])->middleware('throttle:3,1');
 });
-
 
 Route::middleware('auth:sanctum')->group(function () {
     // Conversation users (sorted by last message)
@@ -414,8 +390,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/messages/{user}/read', [MessageController::class, 'markAsRead']);
 
     // Block / Unblock
-    Route::post('/users/{user}/block', [UserController::class, 'toggleBlock']);
-    Route::get('/users/{user}/block-status', [UserController::class, 'blockStatus']);
+    Route::post('/users/{user}/block', [MessageController::class, 'toggleBlock']);
+    Route::get('/users/{user}/block-status', [MessageController::class, 'getBlockStatus']);
 
     Route::get('/users/search', [UserController::class, 'search'])
         ->name('api.users.search');
@@ -429,6 +405,121 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/notifications', [NotificationController::class, 'clearAll']);
 });
 
+Route::middleware(['throttle:global-search'])->group(function () {
+    Route::get('/search', [GlobalSearchController::class, 'search']);
+    Route::get('/search/meta', [GlobalSearchController::class, 'meta']);
+});
 
-Route::get('/search', [GlobalSearchController::class, 'search']);
-Route::get('/search/meta', [GlobalSearchController::class, 'meta']);
+
+Route::prefix('community')->group(function (): void {
+
+    /*
+    |--------------------------------------------------------------------------
+    | Public Endpoints
+    |--------------------------------------------------------------------------
+    */
+
+    // Get community posts.
+    Route::get(
+        'posts',
+        [CommunityPostController::class, 'index']
+    );
+
+    // Get a single post using slug.
+    Route::get(
+        'posts/{post:slug}',
+        [CommunityPostController::class, 'show']
+    );
+
+    // Get answers using post slug.
+    Route::get(
+        'posts/{post:slug}/answers',
+        [CommunityAnswerController::class, 'index']
+    );
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | Authenticated Endpoints
+    |--------------------------------------------------------------------------
+    */
+
+    Route::middleware('auth:sanctum')->group(function (): void {
+
+        Route::get('my/posts', [MyCommunityPostController::class, 'index']);
+        Route::get('my/posts/stats', [MyCommunityPostController::class, 'stats']);
+        Route::get('my/posts/{post}', [MyCommunityPostController::class, 'show'])
+            ->whereNumber('post');
+
+        // Create post.
+        Route::post(
+            'posts',
+            [CommunityPostController::class, 'store']
+        );
+
+        // Update post using ID.
+        Route::patch(
+            'posts/{post}',
+            [CommunityPostController::class, 'update']
+        );
+
+        // Delete post using ID.
+        Route::delete(
+            'posts/{post}',
+            [CommunityPostController::class, 'destroy']
+        );
+
+        // Accept an answer.
+        Route::post(
+            'posts/{post}/accept-answer/{answer}',
+            [CommunityPostController::class, 'acceptAnswer']
+        );
+
+        // Create answer.
+        Route::post(
+            'posts/{post}/answers',
+            [CommunityAnswerController::class, 'store']
+        );
+
+        // Update answer.
+        Route::patch(
+            'answers/{answer}',
+            [CommunityAnswerController::class, 'update']
+        );
+
+        // Delete answer.
+        Route::delete(
+            'answers/{answer}',
+            [CommunityAnswerController::class, 'destroy']
+        );
+
+        // Toggle vote.
+        Route::post(
+            'vote',
+            [CommunityVoteController::class, 'toggle']
+        );
+    });
+});
+
+
+Route::prefix('comments')
+    ->name('comments.')
+    ->middleware(DoNotCacheResponse::class) // user-specific data, cache kora jabe na
+    ->group(function (): void {
+        Route::get('/', [CommentController::class, 'index'])->middleware('throttle:120,1')->name('index');
+        Route::get('/{comment}', [CommentController::class, 'show'])->middleware('throttle:120,1')->name('show');
+
+        Route::middleware('auth:sanctum')->group(function (): void {
+            Route::post('/', [CommentController::class, 'store'])->middleware('throttle:20,1')->name('store');
+            Route::patch('/{comment}', [CommentController::class, 'update'])->middleware('throttle:30,1')->name('update');
+            Route::delete('/{comment}', [CommentController::class, 'destroy'])->middleware('throttle:30,1')->name('destroy');
+            Route::put('/{comment}/reaction', [CommentController::class, 'react'])->middleware('throttle:60,1')->name('react');
+        });
+    });
+
+Route::middleware('throttle:120,1')->prefix('creators')->group(function () {
+    Route::get('/{type}', [CreatorController::class, 'index']);
+    Route::get('/{type}/{id}', [CreatorController::class, 'show'])->whereNumber('id');
+});
+
+Route::post('views', [ViewController::class, 'store'])->middleware('throttle:60,1');

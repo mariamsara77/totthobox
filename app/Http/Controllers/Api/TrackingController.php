@@ -7,8 +7,8 @@ use App\Models\Visitor;
 use App\Services\VisitorTrackingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
 
 class TrackingController extends Controller
 {
@@ -22,13 +22,13 @@ class TrackingController extends Controller
     public function syncPwaStatus(Request $request): JsonResponse
     {
         $request->validate([
-            'is_pwa'        => 'required|boolean',
-            'has_installed' => 'nullable|boolean',
+            'is_pwa'        => ['required', 'boolean'],
+            'has_installed' => ['nullable', 'boolean'],
+            'visitor_id'    => ['nullable', 'string', 'max:120'],
         ]);
 
         try {
-            $visitor = $request->attributes->get('current_visitor')
-                ?? $this->trackingService->getOrCreateVisitor($request);
+            $visitor = $this->trackingService->resolveVisitor($request);
 
             if (! $visitor) {
                 return response()->json(['status' => 'ignored'], 200);
@@ -48,19 +48,7 @@ class TrackingController extends Controller
             }
 
             $visitor->update($updateData);
-
-            $hash = $this->trackingService->makeHash(
-                $request->ip(),
-                (string) $request->userAgent()
-            );
-            $this->trackingService->bustVisitorCache($hash);
-
-            Log::info('PWA Sync Success', [
-                'visitor_id'        => $visitor->id,
-                'is_pwa'            => $isPwa,
-                'has_installed_pwa' => $visitor->fresh()->has_installed_pwa,
-                'ip'                => $request->ip(),
-            ]);
+            $this->trackingService->bustVisitorCache($visitor->hash);
 
             return response()->json([
                 'status'        => 'success',
@@ -75,65 +63,67 @@ class TrackingController extends Controller
                 'line'    => $e->getLine(),
             ]);
 
-            // Client retry এড়াতে 200
+            // Client retry এড়াতে 200
             return response()->json(['status' => 'error'], 200);
         }
     }
 
     /**
-     * Track client-side events (page view, click, hardware, custom).
+     * Track client-side events (page view, page leave, click, system, custom).
      */
     public function trackEvent(Request $request): JsonResponse
     {
         $request->validate([
             'event_uuid' => ['nullable', 'uuid'],
-            'category' => ['nullable', 'string', 'max:50'],
-            'action' => ['nullable', 'string', 'max:50'],
-            'label' => ['nullable', 'string', 'max:100'],
-            'payload' => ['nullable', 'array', 'max:100'],
+            'category'   => ['nullable', 'string', 'max:50'],
+            'action'     => ['nullable', 'string', 'max:50'],
+            'label'      => ['nullable', 'string', 'max:100'],
+            'visitor_id' => ['nullable', 'string', 'max:120'],
+            'payload'    => ['nullable', 'array', 'max:100'],
         ]);
 
-        $payload = $request->input('payload', []);
+        $payload = (array) $request->input('payload', []);
 
         if (strlen(json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '') > 32768) {
             return response()->json([
-                'status' => 'error',
+                'status'  => 'error',
                 'message' => 'Tracking payload too large.',
             ], 413);
         }
 
         try {
-            /** @var Visitor|null $visitor */
-            $visitor = $request->attributes->get('current_visitor')
-                ?? $this->trackingService->getOrCreateVisitor($request);
+            $visitor = $this->trackingService->resolveVisitor($request);
 
             if (! $visitor) {
                 return response()->json(['status' => 'ignored'], 200);
             }
 
-            $categoryInput = $request->input('category');
-            $actionInput = $request->input('action');
+            $category = trim((string) $request->input('category', ''));
+            $action   = trim((string) $request->input('action', ''));
 
-            $category = is_string($categoryInput) && trim($categoryInput) !== ''
-                ? trim($categoryInput)
-                : 'interaction';
-            $action = is_string($actionInput) && trim($actionInput) !== ''
-                ? trim($actionInput)
-                : 'click';
-            $payload  = $request->input('payload', []);
+            $category = $category !== '' ? $category : 'interaction';
+            $action   = $action !== '' ? $action : 'click';
+
             if ($request->filled('event_uuid') && is_string($request->input('event_uuid'))) {
                 $payload['event_uuid'] = $request->input('event_uuid');
             }
-            $label    = $payload['label'] ?? $request->input('label');
 
-            // System event → device specs আপডেট
+            $label = $payload['label'] ?? $request->input('label');
+            $label = is_scalar($label) ? (string) $label : null;
+
+            // system → device specs আপডেট
             if ($category === 'system') {
-                $this->updateVisitorSpecs($request, $visitor, $payload);
+                $this->updateVisitorSpecs($visitor, $payload);
             }
 
-            // Page View → পুরো Visitor + Session + PageView পাইপলাইন
+            // page.view → Visitor + Session + PageView pipeline (একই visitor pass করা হচ্ছে)
             if ($category === 'page' && $action === 'view') {
                 $this->handlePageView($request, $visitor, $payload);
+            }
+
+            // page.leave → view_duration আপডেট
+            if ($category === 'page' && $action === 'leave') {
+                $this->trackingService->recordPageDuration($visitor, $payload);
             }
 
             // সব ইভেন্ট সেভ
@@ -155,90 +145,111 @@ class TrackingController extends Controller
      |  PRIVATE HELPERS
      | ----------------------------------------------------------------- */
 
-    /**
-     * Frontend Page View হ্যান্ডেল করে (Middleware-এর সমতুল্য)
-     */
     private function handlePageView(Request $request, Visitor $visitor, array $payload): void
     {
-        $url  = $payload['url'] ?? $request->fullUrl();
+        // API endpoint এর নিজের URL নয়, frontend এর page URL দরকার
+        $url = $payload['url'] ?? $request->headers->get('referer');
+
+        if (! is_string($url) || trim($url) === '') {
+            return;
+        }
+
         $path = $payload['path'] ?? (parse_url($url, PHP_URL_PATH) ?: '/');
 
-        $data = [
+        $this->trackingService->processTrackingPayload([
             'ip'           => $request->ip(),
             'user_agent'   => (string) $request->userAgent(),
+            'hash'         => $visitor->hash,
             'url'          => $url,
-            'route_name'   => $this->guessRouteName($path, $payload['route_name'] ?? null),
+            'route_name'   => $this->guessRouteName(
+                is_string($path) ? $path : '/',
+                is_string($payload['route_name'] ?? null) ? $payload['route_name'] : null
+            ),
             'referer'      => $payload['referrer'] ?? $request->headers->get('referer'),
-            'user_id'      => Auth::id(),
+            'user_id'      => $this->trackingService->resolveUserId($request),
             'is_pwa'       => $this->trackingService->resolveIsPwa($request) || ! empty($payload['is_pwa']),
-            'utm_source'   => $payload['utm_source'] ?? $request->query('utm_source'),
-            'utm_medium'   => $payload['utm_medium'] ?? $request->query('utm_medium'),
-            'utm_campaign' => $payload['utm_campaign'] ?? $request->query('utm_campaign'),
-            'load_time_ms' => $payload['load_time_ms'] ?? 0,
-            'page_title'   => $payload['title'] ?? null,
+            'utm_source'   => $payload['utm_source'] ?? null,
+            'utm_medium'   => $payload['utm_medium'] ?? null,
+            'utm_campaign' => $payload['utm_campaign'] ?? null,
+            'load_time_ms' => (int) ($payload['load_time_ms'] ?? 0),
+            'page_title'   => is_string($payload['title'] ?? null) ? $payload['title'] : null,
             'timestamp'    => now()->toISOString(),
-        ];
-
-        $this->trackingService->processTrackingPayload($data);
+        ], $visitor);
     }
 
     /**
-     * Path থেকে route_name বানায়
+     * Totthobox এর URL structure থেকে route_name বানায়।
+     * Frontend নিজে route_name পাঠালে সেটাই ব্যবহার হয়।
      */
     private function guessRouteName(?string $path, ?string $frontendName = null): ?string
     {
         if ($frontendName) {
-            return $frontendName;
+            return Str::limit($frontendName, 100, '');
         }
 
-        if (! $path || $path === '/') {
+        $segments = array_values(array_filter(explode('/', trim((string) $path, '/'))));
+
+        if (empty($segments)) {
             return 'home';
         }
 
-        $map = [
-            '/products' => 'products.index',
-            '/cart'     => 'cart',
-            '/checkout' => 'checkout',
-            '/account'  => 'account',
-            '/blog'     => 'blog.index',
-            '/contact'  => 'contact',
-            '/about'    => 'about',
-        ];
+        $first = Str::lower($segments[0]);
 
-        if (isset($map[$path])) {
-            return $map[$path];
+        // দুই-স্তরের section: /islam/basic, /islam/dowan
+        if ($first === 'islam') {
+            $sub = Str::lower($segments[1] ?? 'index');
+
+            return Str::limit(count($segments) > 2 ? "islam.{$sub}.show" : "islam.{$sub}", 100, '');
         }
 
-        if (str_starts_with($path, '/products/')) {
-            return 'products.show';
-        }
-
-        if (str_starts_with($path, '/blog/')) {
-            return 'blog.show';
-        }
-
-        return str_replace('/', '.', trim($path, '/')) ?: 'home';
+        return Str::limit(count($segments) === 1 ? "{$first}.index" : "{$first}.show", 100, '');
     }
 
     /**
-     * System event থেকে device/timezone আপডেট
+     * System event থেকে device / timezone / app version আপডেট।
      */
-    private function updateVisitorSpecs(Request $request, Visitor $visitor, array $data): void
+    private function updateVisitorSpecs(Visitor $visitor, array $data): void
     {
         $update = [];
 
-        if (! empty($data['timezone'])) {
-            $update['timezone'] = $data['timezone'];
+        if (! empty($data['timezone']) && is_string($data['timezone'])) {
+            $update['timezone'] = Str::limit($data['timezone'], 64, '');
         }
 
-        if (! empty($data['screen_res'])) {
-            $res     = $data['screen_res'];
-            $current = $visitor->device_model ?? '';
+        if (! empty($data['app_version']) && is_string($data['app_version'])) {
+            $update['app_version'] = Str::limit($data['app_version'], 32, '');
+        }
 
-            if (! str_contains($current, $res)) {
-                $update['device_model'] = trim($current . ' | ' . $res, ' | ');
+        $model = isset($data['device_model']) && is_string($data['device_model'])
+            ? trim($data['device_model'])
+            : '';
+
+        $res = isset($data['screen_res']) && is_string($data['screen_res'])
+            && preg_match('/^\d{2,5}x\d{2,5}$/', $data['screen_res'])
+            ? $data['screen_res']
+            : '';
+
+        if ($model !== '' || $res !== '') {
+            $segments = $model !== ''
+                ? [$model]
+                : array_values(array_filter(
+                    array_map('trim', explode('|', (string) $visitor->device_model)),
+                    fn($s) => $s !== '' && ! preg_match('/^\d{2,5}x\d{2,5}$/', $s)
+                ));
+
+            if ($res !== '') {
+                $segments[] = $res;
             }
+
+            $update['device_model'] = Str::limit(implode(' | ', $segments), 120, '');
         }
+
+        // শুধু যা সত্যিই বদলেছে
+        $update = array_filter(
+            $update,
+            fn($value, $key) => (string) $visitor->{$key} !== (string) $value,
+            ARRAY_FILTER_USE_BOTH
+        );
 
         if (empty($update)) {
             return;
@@ -247,11 +258,6 @@ class TrackingController extends Controller
         $update['last_seen_at'] = now();
         $visitor->update($update);
 
-        $hash = $this->trackingService->makeHash(
-            $request->ip(),
-            (string) $request->userAgent()
-        );
-
-        $this->trackingService->bustVisitorCache($hash);
+        $this->trackingService->bustVisitorCache($visitor->hash);
     }
 }

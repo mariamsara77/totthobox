@@ -13,6 +13,7 @@ use App\Models\HistoryBd;
 use App\Models\Holiday;
 use App\Models\IntroBd;
 use App\Models\NewsHeading;
+use App\Models\CommunityPost;
 use App\Models\Person;
 use App\Models\Question;
 use App\Models\Quran;
@@ -52,6 +53,7 @@ class SearchRegistry
         'market' => 'বাজার',
         'buysell' => 'বাজার',
         'shop' => 'বাজার',
+        'blog' => 'ব্লগ',
     ];
 
     public static function all(): array

@@ -41,7 +41,14 @@
 <IfModule mod_headers.c>
     Header set X-Frame-Options "SAMEORIGIN"
     Header set X-Content-Type-Options "nosniff"
-    Header set Access-Control-Allow-Origin "*"
+</IfModule>
+
+# Prevent uploaded SVG/HTML under /storage or /media from executing inline
+<IfModule mod_headers.c>
+    <If "%{REQUEST_URI} =~ m#^/(storage|media)/.*\.(svg|svgz|html?|xhtml)$#i">
+        Header set Content-Disposition "attachment"
+        Header set Content-Security-Policy "sandbox"
+    </If>
 </IfModule>
 
 <IfModule mod_deflate.c>

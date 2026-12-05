@@ -13,7 +13,6 @@ class VisitorEvent extends Model
         'session_id',
         'visitor_id',
         'event_uuid',
-        'visitor_id',
         'event_category',
         'event_action',
         'event_label',

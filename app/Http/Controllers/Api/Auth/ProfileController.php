@@ -30,42 +30,59 @@ class ProfileController extends Controller
         $user = Auth::user();
 
         $validated = $request->validate([
-            'name'           => ['required', 'string', 'max:255'],
-            'email'          => ['required', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
-            'profession'     => ['nullable', 'string', 'max:255'],
-            'bio'            => ['nullable', 'string'],
-            'location'       => ['nullable', 'string', 'max:255'],
-            'division_id'    => ['nullable', 'exists:divisions,id'],
-            'district_id'    => ['nullable', 'exists:districts,id'],
-            'thana_id'       => ['nullable', 'exists:thanas,id'],
+            'name' => ['required', 'string', 'max:255'],
+            'email' => ['required', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
+            'profession' => ['nullable', 'string', 'max:255'],
+            'bio' => ['nullable', 'string'],
+            'location' => ['nullable', 'string', 'max:255'],
+            'division_id' => ['nullable', 'exists:divisions,id'],
+            'district_id' => ['nullable', 'exists:districts,id'],
+            'thana_id' => ['nullable', 'exists:thanas,id'],
             'class_level_id' => [
                 Rule::requiredIf(fn () => strtolower($request->selected_role ?? '') === 'student'),
                 'nullable',
                 'exists:class_levels,id',
             ],
-            'selected_role'  => ['required', 'string'],
-            'avatar'         => ['nullable', 'image', 'max:2048'],
+            'selected_role' => ['required', 'string'],
+            'avatar' => ['nullable', 'image', 'max:2048'],
         ]);
 
         // Role permission check (same logic as your Livewire)
         $availableRoles = $this->getAvailableRoles($user);
-        if (!in_array($validated['selected_role'], $availableRoles)) {
+        if (! in_array($validated['selected_role'], $availableRoles)) {
             return response()->json(['message' => 'You are not allowed to select this role.'], 403);
         }
 
-        $user->update([
-            'name'           => $validated['name'],
-            'email'          => $validated['email'],
-            'profession'     => $validated['profession'] ?? null,
-            'bio'            => $validated['bio'] ?? null,
-            'location'       => $validated['location'] ?? null,
-            'division_id'    => $validated['division_id'] ?? null,
-            'district_id'    => $validated['district_id'] ?? null,
-            'thana_id'        => $validated['thana_id'] ?? null,
+        $newEmail = strtolower(trim($validated['email']));
+        $emailChanged = $newEmail !== strtolower((string) $user->email);
+
+        $updateData = [
+            'name' => $validated['name'],
+            'email' => $newEmail,
+            'profession' => $validated['profession'] ?? null,
+            'bio' => $validated['bio'] ?? null,
+            'location' => $validated['location'] ?? null,
+            'division_id' => $validated['division_id'] ?? null,
+            'district_id' => $validated['district_id'] ?? null,
+            'thana_id' => $validated['thana_id'] ?? null,
             'class_level_id' => strtolower($validated['selected_role']) === 'student'
                 ? ($validated['class_level_id'] ?? null)
                 : null,
-        ]);
+        ];
+
+        if ($emailChanged) {
+            $updateData['email_verified_at'] = null;
+        }
+
+        $user->update($updateData);
+
+        if ($emailChanged) {
+            try {
+                $user->sendEmailVerificationNotification();
+            } catch (\Throwable $e) {
+                report($e);
+            }
+        }
 
         // Sync role
         if ($user->getRoleNames()->first() !== $validated['selected_role']) {
@@ -76,13 +93,14 @@ class ProfileController extends Controller
         if ($request->hasFile('avatar')) {
             $user->clearMediaCollection('avatars');
             $user->addMediaFromRequest('avatar')
-                ->usingFileName(Str::slug($user->name) . '-' . time() . '.' . $request->file('avatar')->getClientOriginalExtension())
+                ->usingFileName(Str::slug($user->name).'-'.time().'.'.$request->file('avatar')->getClientOriginalExtension())
                 ->toMediaCollection('avatars');
         }
 
         return response()->json([
             'message' => 'Profile updated successfully.',
-            'user'    => new UserProfileResource($user->fresh()->load(['classLevel', 'division', 'district', 'thana', 'roles'])),
+            'email_verification_required' => $emailChanged,
+            'user' => new UserProfileResource($user->fresh()->load(['classLevel', 'division', 'district', 'thana', 'roles'])),
         ]);
     }
 
@@ -94,11 +112,11 @@ class ProfileController extends Controller
         $user->clearMediaCollection('avatars');
 
         $user->addMediaFromRequest('avatar')
-            ->usingFileName(Str::slug($user->name) . '-' . time() . '.' . $request->file('avatar')->getClientOriginalExtension())
+            ->usingFileName(Str::slug($user->name).'-'.time().'.'.$request->file('avatar')->getClientOriginalExtension())
             ->toMediaCollection('avatars');
 
         return response()->json([
-            'message'    => 'Avatar updated.',
+            'message' => 'Avatar updated.',
             'avatar_url' => $user->fresh()->getFirstMediaUrl('avatars', 'thumb'),
         ]);
     }
@@ -119,7 +137,7 @@ class ProfileController extends Controller
 
         return response()->json([
             'message' => 'Role removed.',
-            'user'    => new UserProfileResource($user->fresh()->load('roles')),
+            'user' => new UserProfileResource($user->fresh()->load('roles')),
         ]);
     }
 
@@ -164,7 +182,8 @@ class ProfileController extends Controller
                 if ($selected === $roleName) {
                     return true;
                 }
-                $permissionName = 'assign ' . strtolower($roleName);
+                $permissionName = 'assign '.strtolower($roleName);
+
                 return Permission::where('name', $permissionName)->exists()
                     && $user->hasPermissionTo($permissionName);
             })

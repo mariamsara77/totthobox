@@ -17,7 +17,7 @@ class TrackVisitors
 
     public function handle(Request $request, Closure $next): Response
     {
-        if (! $this->shouldSkipTracking($request)) {
+        if ($this->shouldAttachVisitor($request)) {
             $this->attachVisitorToRequest($request);
         }
 
@@ -26,12 +26,12 @@ class TrackVisitors
 
     public function terminate(Request $request, Response $response): void
     {
-        // Only track successful HTML page loads
+        // শুধু সফল HTML page load এ page view dispatch হবে
         if ($response->getStatusCode() !== 200) {
             return;
         }
 
-        if ($this->shouldSkipTracking($request)) {
+        if (! $this->shouldTrackPageView($request)) {
             return;
         }
 
@@ -42,9 +42,22 @@ class TrackVisitors
      |  PRIVATE HELPERS
      | ----------------------------------------------------------------- */
 
+    /**
+     * Visitor request এ attach হবে: tracking/AI API + সব trackable page।
+     * (Attach করলেও page view dispatch হয় না — সেটা আলাদা সিদ্ধান্ত।)
+     */
+    private function shouldAttachVisitor(Request $request): bool
+    {
+        if ($request->is('api/tracking/*', 'api/ai/*')) {
+            return true;
+        }
+
+        return $this->shouldTrackPageView($request);
+    }
+
     private function attachVisitorToRequest(Request $request): void
     {
-        $hash = $this->trackingService->makeHash($request->ip(), (string) $request->userAgent());
+        $hash     = $this->trackingService->resolveHash($request);
         $cacheKey = "visitor:active:{$hash}";
 
         $visitor = Cache::remember($cacheKey, now()->addMinutes(15), function () use ($hash) {
@@ -55,51 +68,61 @@ class TrackVisitors
             return;
         }
 
-        // Sync PWA status if it changed
-        $isPwaRequest = $this->trackingService->resolveIsPwa($request);
-        if ($visitor->is_pwa !== $isPwaRequest) {
-            $visitor->update(['is_pwa' => $isPwaRequest]);
-            $this->trackingService->bustVisitorCache($hash);
-            $visitor->refresh();
+        // PWA status শুধু তখনই sync হবে যখন request সত্যিই সেই তথ্য বহন করছে।
+        // (header ছাড়া request এ false ধরে নিলে আগের true মুছে যেত)
+        if ($request->hasHeader('X-App-Mode') || $request->has('is_pwa')) {
+            $isPwaRequest = $this->trackingService->resolveIsPwa($request);
+
+            if ($visitor->is_pwa !== $isPwaRequest) {
+                $visitor->update(['is_pwa' => $isPwaRequest]);
+                $this->trackingService->bustVisitorCache($hash);
+                $visitor->refresh();
+            }
         }
 
         view()->share('currentVisitor', $visitor);
         $request->attributes->set('current_visitor', $visitor);
     }
 
-    private function shouldSkipTracking(Request $request): bool
+    /**
+     * শুধু real browser HTML page navigation track হবে।
+     */
+    private function shouldTrackPageView(Request $request): bool
     {
-        // Always track PWA sync — needed for status updates
-        if ($request->is('api/tracking/sync-pwa')) {
+        // Non-GET বা non-HTML
+        if (! $request->isMethod('GET') || ! $request->acceptsHtml()) {
             return false;
         }
 
-        // Non-GET or non-HTML requests
-        if (! $request->isMethod('GET') || ! $request->acceptsHtml()) {
-            return true;
+        // Prefetch / prerender
+        if (
+            strtolower((string) $request->header('Purpose')) === 'prefetch'
+            || $request->header('Sec-Purpose')
+            || $request->header('X-Moz') === 'prefetch'
+        ) {
+            return false;
         }
 
-        // Livewire polling & update requests
-        // Check both the header and the URL pattern
+        // Livewire
         if ($request->header('X-Livewire') || $request->is('livewire/*')) {
-            return true;
+            return false;
         }
 
-        // Language switch routes
+        // Language switch
         if ($request->is('lang/*')) {
-            return true;
+            return false;
         }
 
-        // All other API routes (except sync-pwa already handled above)
+        // সব API route
         if ($request->is('api/*')) {
-            return true;
+            return false;
         }
 
-        // Admin/debug panels
+        // Admin / debug panels
         if ($request->is('admin/*', 'horizon/*', 'telescope/*', 'nova/*')) {
-            return true;
+            return false;
         }
 
-        return false;
+        return true;
     }
 }

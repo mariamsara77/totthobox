@@ -3,19 +3,21 @@
 namespace App\Http\Controllers\Api\Auth;
 
 use App\Http\Controllers\Controller;
-use App\Models\RefreshToken;
 use App\Models\User;
+use App\Services\SocialLoginService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
 class GoogleAuthController extends Controller
 {
+    public function __construct(
+        private readonly SocialLoginService $socialLoginService
+    ) {}
+
     public function login(Request $request): JsonResponse
     {
         $request->validate([
@@ -23,63 +25,23 @@ class GoogleAuthController extends Controller
         ]);
 
         try {
-            $googleResponse = Http::timeout(5)
-                ->acceptJson()
-                ->get('https://www.googleapis.com/oauth2/v3/userinfo', [
-                    'access_token' => $request->access_token,
-                ]);
+            $payload = $this->socialLoginService->fetchGoogleUser($request->access_token);
 
-            if ($googleResponse->failed()) {
+            if (! $payload) {
                 return response()->json([
-                    'message' => 'Google authentication failed.',
+                    'message' => 'Google account verification failed.',
                 ], 401);
             }
 
-            $payload = $googleResponse->json();
-            $email = strtolower(trim((string) ($payload['email'] ?? '')));
-            $googleId = trim((string) ($payload['sub'] ?? ''));
+            $user = $this->socialLoginService->findOrCreateUser('google', $payload);
 
-            if ($email === '' || $googleId === '' || empty($payload['email_verified'])) {
+            if (! empty($user->status) && $user->status !== 'active') {
                 return response()->json([
-                    'message' => 'Google account verification failed.',
+                    'message' => 'আপনার অ্যাকাউন্ট বর্তমানে সক্রিয় নয়।',
                 ], 403);
             }
 
-            $user = DB::transaction(function () use ($payload, $email, $googleId): User {
-                $user = User::where('google_id', $googleId)->first();
-
-                if (! $user) {
-                    $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
-                }
-
-                if ($user) {
-                    $user->forceFill([
-                        'google_id' => $user->google_id ?: $googleId,
-                        'email_verified_at' => $user->email_verified_at ?? now(),
-                        'status' => $user->status ?: 'active',
-                    ])->save();
-
-                    return $user;
-                }
-
-                $user = User::create([
-                    'name' => $payload['name'] ?? 'User',
-                    'email' => $email,
-                    'google_id' => $googleId,
-                    'avatar' => $payload['picture'] ?? null,
-                    'email_verified_at' => now(),
-                    'password' => bcrypt(Str::random(32)),
-                    'status' => 'active',
-                ]);
-
-                if (method_exists($user, 'assignRole')) {
-                    $user->assignRole('user');
-                }
-
-                return $user;
-            });
-
-            return $this->tokenResponse($user, $request);
+            return $this->socialLoginService->issueTokenResponse($user, $request, 'web_google_', 12);
         } catch (Throwable $e) {
             Log::error('Google Auth Error', [
                 'message' => $e->getMessage(),
@@ -101,7 +63,7 @@ class GoogleAuthController extends Controller
             'code' => ['required', 'string', 'size:64'],
         ]);
 
-        $userId = Cache::pull('google_exchange:' . $validated['code']);
+        $userId = Cache::pull('google_exchange:'.$validated['code']);
 
         if (! $userId) {
             return response()->json([
@@ -117,7 +79,7 @@ class GoogleAuthController extends Controller
             ], 403);
         }
 
-        return $this->tokenResponse($user, $request);
+        return $this->socialLoginService->issueTokenResponse($user, $request, 'web_google_', 12);
     }
 
     /**
@@ -128,42 +90,11 @@ class GoogleAuthController extends Controller
         $code = Str::random(64);
 
         Cache::put(
-            'google_exchange:' . $code,
+            'google_exchange:'.$code,
             $user->id,
             now()->addMinutes(2)
         );
 
         return $code;
-    }
-
-    private function tokenResponse(User $user, Request $request): JsonResponse
-    {
-        $fingerprint = substr(
-            md5($request->userAgent() . $request->ip()),
-            0,
-            12
-        );
-
-        $user->tokens()
-            ->where('name', 'web_google_' . $fingerprint)
-            ->delete();
-
-        $accessToken = $user
-            ->createToken('web_google_' . $fingerprint)
-            ->plainTextToken;
-
-        $refreshToken = RefreshToken::issue($user, $fingerprint);
-
-        return response()->json([
-            'access_token' => $accessToken,
-            'refresh_token' => $refreshToken,
-            'user' => $user->only([
-                'id',
-                'name',
-                'email',
-                'slug',
-                'avatar_url',
-            ]),
-        ]);
     }
 }

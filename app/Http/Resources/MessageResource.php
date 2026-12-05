@@ -29,9 +29,10 @@ class MessageResource extends JsonResource
                 'size' => $attachment->size,
                 'url' => $attachment->getUrl(),
             ] : null,
-            'sender' => $this->whenLoaded('sender'),
-            'receiver' => $this->whenLoaded('receiver'),
-            'parent' => $this->whenLoaded('parent'),
+            'media' => $this->whenLoaded('media'),
+            'sender' => ChatUserResource::make($this->whenLoaded('sender')),
+            'receiver' => ChatUserResource::make($this->whenLoaded('receiver')),
+            'parent' => MessageResource::make($this->whenLoaded('parent')),
         ];
     }
 }

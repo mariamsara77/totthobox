@@ -15,8 +15,11 @@ use Illuminate\Support\Str;
 class ChatController extends Controller
 {
     private const USER_RATE_LIMIT = 100;
+
     private const USER_RATE_WINDOW = 3600; // 1 hour
+
     private const MAX_IMAGE_BASE64_CHARS = 6_000_000;
+
     private const MAX_IMAGE_BYTES = 4_500_000;
 
     public function __construct(
@@ -78,7 +81,7 @@ class ChatController extends Controller
         } else {
             return response()->json([
                 'success' => true,
-                'data'    => [],
+                'data' => [],
             ]);
         }
 
@@ -87,10 +90,10 @@ class ChatController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $sessions,
+            'data' => $sessions,
         ])->withHeaders([
             'Cache-Control' => 'no-store, no-cache, must-revalidate, max-age=0',
-            'Pragma'        => 'no-cache',
+            'Pragma' => 'no-cache',
         ]);
     }
 
@@ -124,10 +127,10 @@ class ChatController extends Controller
         $messages = $session->messages()
             ->orderBy('created_at')
             ->get()
-            ->map(fn($m) => [
-                'id'         => $m->id,
-                'role'       => $m->role,
-                'content'    => $m->content,
+            ->map(fn ($m) => [
+                'id' => $m->id,
+                'role' => $m->role,
+                'content' => $m->content,
                 'image_path' => $m->image_path
                     ? Storage::disk('public')->url($m->image_path)
                     : null,
@@ -136,10 +139,10 @@ class ChatController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => [
-                'session'  => [
-                    'id'    => $session->id,
-                    'uuid'  => $session->uuid,
+            'data' => [
+                'session' => [
+                    'id' => $session->id,
+                    'uuid' => $session->uuid,
                     'title' => $session->title,
                 ],
                 'messages' => $messages,
@@ -152,17 +155,7 @@ class ChatController extends Controller
     // =========================================================
     public function destroy(Request $request, int $id)
     {
-        $user = auth('sanctum')->user();
-        $visitorId = $this->resolveVisitorId($request);
-
-        $query = ChatSession::query();
-        if ($user) {
-            $query->where('user_id', $user->id);
-        } else {
-            $query->where('visitor_id', $visitorId);
-        }
-
-        $session = $query->findOrFail($id);
+        $session = $this->scopedSessionQuery($request)->findOrFail($id);
         $session->delete();
 
         return response()->json([
@@ -181,7 +174,7 @@ class ChatController extends Controller
 
         return response()->json([
             'success' => true,
-            'data'    => $stats,
+            'data' => $stats,
         ]);
     }
 
@@ -191,16 +184,16 @@ class ChatController extends Controller
     public function ask(Request $request)
     {
         $request->validate([
-            'question'   => 'nullable|string|max:8000',
-            'image'      => 'nullable|string|max:6000000',
+            'question' => 'nullable|string|max:8000',
+            'image' => 'nullable|string|max:6000000',
             'image_mime' => 'nullable|string|in:image/jpeg,image/png,image/gif,image/webp',
-            'uuid'       => 'nullable|uuid',
+            'uuid' => 'nullable|uuid',
             'visitor_id' => 'nullable|string',
         ]);
 
-        $content     = trim((string) $request->input('question', ''));
+        $content = trim((string) $request->input('question', ''));
         $imageBase64 = $request->input('image');
-        $imageMime   = $request->input('image_mime');
+        $imageMime = $request->input('image_mime');
 
         // Image validation...
         if (is_string($imageBase64) && strlen($imageBase64) > self::MAX_IMAGE_BASE64_CHARS) {
@@ -254,17 +247,9 @@ class ChatController extends Controller
             'uuid' => 'required|uuid',
         ]);
 
-        $user = auth('sanctum')->user();
-        $visitorId = $this->resolveVisitorId($request);
-
-        $sessionQuery = ChatSession::where('uuid', $request->input('uuid'));
-        if ($user) {
-            $sessionQuery->where('user_id', $user->id);
-        } else {
-            $sessionQuery->where('visitor_id', $visitorId);
-        }
-
-        $session = $sessionQuery->firstOrFail();
+        $session = $this->scopedSessionQuery($request)
+            ->where('uuid', $request->input('uuid'))
+            ->firstOrFail();
 
         $lastUser = $session->messages()
             ->where('role', 'user')
@@ -287,8 +272,8 @@ class ChatController extends Controller
             ->orderBy('created_at')
             ->get()
             ->slice(-12)
-            ->map(fn($m) => [
-                'role'    => $m->role,
+            ->map(fn ($m) => [
+                'role' => $m->role,
                 'content' => $m->content,
             ])
             ->values()
@@ -298,17 +283,17 @@ class ChatController extends Controller
             $response = $this->ai->askAi($lastUser->content, $context);
 
             $aiMessage = $session->messages()->create([
-                'role'    => 'model',
+                'role' => 'model',
                 'content' => $response,
             ]);
 
             return response()->json([
                 'success' => true,
-                'data'    => [
+                'data' => [
                     'ai_message' => [
-                        'id'         => $aiMessage->id,
-                        'role'       => 'model',
-                        'content'    => $response,
+                        'id' => $aiMessage->id,
+                        'role' => 'model',
+                        'content' => $response,
                         'image_path' => null,
                     ],
                 ],
@@ -332,22 +317,14 @@ class ChatController extends Controller
     public function editAndRegenerate(Request $request)
     {
         $request->validate([
-            'uuid'       => 'required|uuid',
+            'uuid' => 'required|uuid',
             'message_id' => 'required|integer',
-            'content'    => 'required|string|max:8000',
+            'content' => 'required|string|max:8000',
         ]);
 
-        $user = auth('sanctum')->user();
-        $visitorId = $this->resolveVisitorId($request);
-
-        $sessionQuery = ChatSession::where('uuid', $request->input('uuid'));
-        if ($user) {
-            $sessionQuery->where('user_id', $user->id);
-        } else {
-            $sessionQuery->where('visitor_id', $visitorId);
-        }
-
-        $session = $sessionQuery->firstOrFail();
+        $session = $this->scopedSessionQuery($request)
+            ->where('uuid', $request->input('uuid'))
+            ->firstOrFail();
 
         $message = $session->messages()->findOrFail($request->input('message_id'));
 
@@ -370,8 +347,8 @@ class ChatController extends Controller
             ->orderBy('created_at')
             ->get()
             ->slice(-12)
-            ->map(fn($m) => [
-                'role'    => $m->role,
+            ->map(fn ($m) => [
+                'role' => $m->role,
                 'content' => $m->content,
             ])
             ->values()
@@ -381,22 +358,22 @@ class ChatController extends Controller
             $response = $this->ai->askAi($newContent, $context);
 
             $aiMessage = $session->messages()->create([
-                'role'    => 'model',
+                'role' => 'model',
                 'content' => $response,
             ]);
 
             return response()->json([
                 'success' => true,
-                'data'    => [
+                'data' => [
                     'user_message' => [
-                        'id'      => $message->id,
-                        'role'    => 'user',
+                        'id' => $message->id,
+                        'role' => 'user',
                         'content' => $newContent,
                     ],
                     'ai_message' => [
-                        'id'         => $aiMessage->id,
-                        'role'       => 'model',
-                        'content'    => $response,
+                        'id' => $aiMessage->id,
+                        'role' => 'model',
+                        'content' => $response,
                         'image_path' => null,
                     ],
                 ],
@@ -418,9 +395,27 @@ class ChatController extends Controller
     // Private Helpers
     // =========================================================
 
+    /**
+     * Scope ChatSession queries to the authenticated user or a resolved non-empty visitor.
+     */
+    private function scopedSessionQuery(Request $request)
+    {
+        $user = auth('sanctum')->user();
+        if ($user) {
+            return ChatSession::query()->where('user_id', $user->id);
+        }
+
+        $visitorId = $this->resolveVisitorId($request);
+        if ($visitorId) {
+            return ChatSession::query()->where('visitor_id', $visitorId);
+        }
+
+        abort(403, 'Unauthorized');
+    }
+
     private function userRateKey(int $userId): string
     {
-        return 'ai_user:' . $userId;
+        return 'ai_user:'.$userId;
     }
 
     private function allowUserRequest(int $userId): bool
@@ -430,6 +425,7 @@ class ChatController extends Controller
             return false;
         }
         RateLimiter::hit($key, self::USER_RATE_WINDOW);
+
         return true;
     }
 
@@ -453,8 +449,8 @@ class ChatController extends Controller
 
         if (isset($usage['remaining']) && $usage['remaining'] <= 0) {
             return response()->json([
-                'success'     => false,
-                'message'     => 'আপনার বিনামূল্যে সীমা (২০টি মেসেজ) শেষ। আরও ব্যবহারের জন্য লগইন করুন।',
+                'success' => false,
+                'message' => 'আপনার বিনামূল্যে সীমা (২০টি মেসেজ) শেষ। আরও ব্যবহারের জন্য লগইন করুন।',
                 'guest_usage' => $usage,
             ], 429);
         }
@@ -479,28 +475,28 @@ class ChatController extends Controller
 
         if ($isNew) {
             $session = ChatSession::create([
-                'uuid'       => $uuid ?: (string) Str::uuid(),
+                'uuid' => $uuid ?: (string) Str::uuid(),
                 'visitor_id' => $visitorId,
-                'title'      => $this->generateSessionTitle($content),
+                'title' => $this->generateSessionTitle($content),
             ]);
         }
 
         $imageStoredPath = null;
         if ($imageBase64 && $imageMime) {
             $ext = match ($imageMime) {
-                'image/png'  => 'png',
-                'image/gif'  => 'gif',
+                'image/png' => 'png',
+                'image/gif' => 'gif',
                 'image/webp' => 'webp',
-                default      => 'jpg',
+                default => 'jpg',
             };
-            $path = 'chat-images/guest/' . $visitorId . '/' . Str::uuid() . '.' . $ext;
+            $path = 'chat-images/guest/'.$visitorId.'/'.Str::uuid().'.'.$ext;
             Storage::disk('public')->put($path, base64_decode($imageBase64));
             $imageStoredPath = $path;
         }
 
         $userMessage = $session->messages()->create([
-            'role'       => 'user',
-            'content'    => $content ?: '🖼️ ছবি পাঠানো হয়েছে',
+            'role' => 'user',
+            'content' => $content ?: '🖼️ ছবি পাঠানো হয়েছে',
             'image_path' => $imageStoredPath,
         ]);
 
@@ -508,8 +504,8 @@ class ChatController extends Controller
             ->orderBy('created_at')
             ->get()
             ->slice(-12)
-            ->map(fn($m) => [
-                'role'    => $m->role,
+            ->map(fn ($m) => [
+                'role' => $m->role,
                 'content' => $m->content,
             ])
             ->values()
@@ -519,7 +515,7 @@ class ChatController extends Controller
             $response = $this->ai->askAi($content, $context, $imageBase64, $imageMime, $visitorId);
 
             $aiMessage = $session->messages()->create([
-                'role'    => 'model',
+                'role' => 'model',
                 'content' => $response,
             ]);
 
@@ -527,25 +523,25 @@ class ChatController extends Controller
 
             return response()->json([
                 'success' => true,
-                'data'    => [
+                'data' => [
                     'session' => [
-                        'id'     => $session->id,
-                        'uuid'   => $session->uuid,
-                        'title'  => $session->title,
+                        'id' => $session->id,
+                        'uuid' => $session->uuid,
+                        'title' => $session->title,
                         'is_new' => $isNew,
                     ],
                     'user_message' => [
-                        'id'         => $userMessage->id,
-                        'role'       => 'user',
-                        'content'    => $userMessage->content,
+                        'id' => $userMessage->id,
+                        'role' => 'user',
+                        'content' => $userMessage->content,
                         'image_path' => $imageStoredPath
                             ? Storage::disk('public')->url($imageStoredPath)
                             : null,
                     ],
                     'ai_message' => [
-                        'id'         => $aiMessage->id,
-                        'role'       => 'model',
-                        'content'    => $response,
+                        'id' => $aiMessage->id,
+                        'role' => 'model',
+                        'content' => $response,
                         'image_path' => null,
                     ],
                     'guest_usage' => $updatedUsage,
@@ -554,7 +550,7 @@ class ChatController extends Controller
         } catch (\Throwable $e) {
             Log::error('Guest AI error', [
                 'message' => $e->getMessage(),
-                'trace'   => $e->getTraceAsString(),
+                'trace' => $e->getTraceAsString(),
             ]);
 
             $userMessage->delete();
@@ -586,29 +582,29 @@ class ChatController extends Controller
 
         if ($isNew) {
             $session = ChatSession::create([
-                'uuid'    => $uuid ?: (string) Str::uuid(),
+                'uuid' => $uuid ?: (string) Str::uuid(),
                 'user_id' => $user->id,
-                'title'   => $this->generateSessionTitle($content),
+                'title' => $this->generateSessionTitle($content),
             ]);
         }
 
         $imageStoredPath = null;
         if ($imageBase64 && $imageMime) {
             $ext = match ($imageMime) {
-                'image/png'  => 'png',
-                'image/gif'  => 'gif',
+                'image/png' => 'png',
+                'image/gif' => 'gif',
                 'image/webp' => 'webp',
-                default      => 'jpg',
+                default => 'jpg',
             };
 
-            $path = 'chat-images/' . $user->id . '/' . Str::uuid() . '.' . $ext;
+            $path = 'chat-images/'.$user->id.'/'.Str::uuid().'.'.$ext;
             Storage::disk('public')->put($path, base64_decode($imageBase64));
             $imageStoredPath = $path;
         }
 
         $userMessage = $session->messages()->create([
-            'role'       => 'user',
-            'content'    => $content ?: '🖼️ ছবি পাঠানো হয়েছে',
+            'role' => 'user',
+            'content' => $content ?: '🖼️ ছবি পাঠানো হয়েছে',
             'image_path' => $imageStoredPath,
         ]);
 
@@ -616,8 +612,8 @@ class ChatController extends Controller
             ->orderBy('created_at')
             ->get()
             ->slice(-12)
-            ->map(fn($m) => [
-                'role'    => $m->role,
+            ->map(fn ($m) => [
+                'role' => $m->role,
                 'content' => $m->content,
             ])
             ->values()
@@ -627,31 +623,31 @@ class ChatController extends Controller
             $response = $this->ai->askAi($content, $context, $imageBase64, $imageMime);
 
             $aiMessage = $session->messages()->create([
-                'role'    => 'model',
+                'role' => 'model',
                 'content' => $response,
             ]);
 
             return response()->json([
                 'success' => true,
-                'data'    => [
+                'data' => [
                     'session' => [
-                        'id'     => $session->id,
-                        'uuid'   => $session->uuid,
-                        'title'  => $session->title,
+                        'id' => $session->id,
+                        'uuid' => $session->uuid,
+                        'title' => $session->title,
                         'is_new' => $isNew,
                     ],
                     'user_message' => [
-                        'id'         => $userMessage->id,
-                        'role'       => 'user',
-                        'content'    => $userMessage->content,
+                        'id' => $userMessage->id,
+                        'role' => 'user',
+                        'content' => $userMessage->content,
                         'image_path' => $imageStoredPath
                             ? Storage::disk('public')->url($imageStoredPath)
                             : null,
                     ],
                     'ai_message' => [
-                        'id'         => $aiMessage->id,
-                        'role'       => 'model',
-                        'content'    => $response,
+                        'id' => $aiMessage->id,
+                        'role' => 'model',
+                        'content' => $response,
                         'image_path' => null,
                     ],
                 ],
@@ -660,7 +656,7 @@ class ChatController extends Controller
             Log::error('Auth AI error', [
                 'message' => $e->getMessage(),
                 'session' => $session->uuid,
-                'trace'   => $e->getTraceAsString(),
+                'trace' => $e->getTraceAsString(),
             ]);
 
             $userMessage->delete();
@@ -678,6 +674,7 @@ class ChatController extends Controller
         if ($content === '') {
             return 'ছবি সহ কথোপকথন';
         }
+
         return Str::limit($content, 50, '...');
     }
 }
