@@ -12,6 +12,8 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schedule;
 
+Schedule::command('ai:scan')->dailyAt('03:30')->withoutOverlapping();
+
 /*
 |--------------------------------------------------------------------------
 | Stream Refresh

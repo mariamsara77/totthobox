@@ -523,3 +523,6 @@ Route::middleware('throttle:120,1')->prefix('creators')->group(function () {
 });
 
 Route::post('views', [ViewController::class, 'store'])->middleware('throttle:60,1');
+
+
+require __DIR__ . '/ai_api.php';

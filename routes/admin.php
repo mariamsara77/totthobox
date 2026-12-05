@@ -130,4 +130,8 @@ Route::prefix('admin')->middleware(['auth', 'verified'])->name('admin.')->group(
     Route::prefix('notification')->middleware(['can:manage-notification'])->name('notification.')->group(function () {
         Volt::route('/notification-manager', 'admin.notifications.broadcasting')->name('notification-manager');
     });
+
+    Route::prefix('ai-detection')->middleware(['can:manage-ai-generator'])->name('ai-detection.')->group(function () {
+        Volt::route('/reports', 'admin.ai.ai-reports')->name('reports');
+    });
 });

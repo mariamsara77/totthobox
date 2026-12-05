@@ -9,4 +9,5 @@ return [
     App\Providers\VoltServiceProvider::class,
     Google\GenerativeAI\Laravel\ServiceProvider::class,
     Spatie\Backup\BackupServiceProvider::class,
+    App\Providers\AiDetectionServiceProvider::class,
 ];

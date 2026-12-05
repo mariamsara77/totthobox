@@ -312,3 +312,10 @@
     </flux:sidebar.item>
 </flux:sidebar.group>
 @endcan
+
+@can('manage-ai-generator')
+<flux:sidebar.item icon="shield-check" :href="route('admin.ai-detection.reports')"
+    :current="request()->routeIs('admin.ai-detection.*')" wire:navigate.hover>
+    {{ __('AI Detection') }}
+</flux:sidebar.item>
+@endcan
