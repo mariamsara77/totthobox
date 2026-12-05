@@ -26,7 +26,7 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         // Pulse Access Gate
-        Gate::define('viewPulse', fn (User $user) => $user->id === 1);
+        Gate::define('viewPulse', fn(User $user) => $user->id === 1);
 
         Event::listen(NotificationSendingFailed::class, LogWebPushFailure::class);
 
@@ -39,32 +39,44 @@ class AppServiceProvider extends ServiceProvider
     /**
      * Configure named API rate limiters.
      */
+    /**
+     * Configure named API rate limiters.
+     */
     private function configureRateLimiters(): void
     {
         RateLimiter::for('ai-api', function (Request $request) {
             $user = $request->user('sanctum') ?? $request->user();
-            if ($user) {
-                return Limit::perMinute(20)->by('ai-user:'.$user->id);
-            }
-
-            $visitorId = trim((string) (
-                $request->header('X-Visitor-Id')
+            $visitorKey = $request->header('X-Visitor-Id')
                 ?: $request->query('visitor_id')
-                ?: $request->input('visitor_id', '')
-            ));
+                ?: $request->input('visitor_id')
+                ?: $request->ip();
 
-            return Limit::perMinute(20)->by('ai-guest:'.$request->ip().':'.$visitorId);
+            return [
+                Limit::perMinute($user ? 60 : 30)->by(
+                    $user ? 'ai-user:' . $user->id : 'ai-visitor:' . $visitorKey
+                ),
+                Limit::perMinute(600)->by('ai-ip:' . $request->ip()), // CGNAT safety net
+            ];
+        });
+
+        RateLimiter::for('tracking', function (Request $request) {
+            $visitorKey = $request->header('X-Visitor-Id') ?: $request->input('visitor_id') ?: $request->ip();
+
+            return [
+                Limit::perMinute(120)->by('trk:' . $visitorKey),     // per visitor
+                Limit::perMinute(1500)->by('trk-ip:' . $request->ip()), // CGNAT safety net
+            ];
         });
 
         RateLimiter::for('social-auth', function (Request $request) {
-            return Limit::perMinute(10)->by('social-auth:'.$request->ip());
+            return Limit::perMinute(10)->by('social-auth:' . $request->ip());
         });
 
         RateLimiter::for('global-search', function (Request $request) {
             $user = $request->user('sanctum') ?? $request->user();
 
             return Limit::perMinute(60)->by(
-                $user ? 'search-user:'.$user->id : 'search-ip:'.$request->ip()
+                $user ? 'search-user:' . $user->id : 'search-ip:' . $request->ip()
             );
         });
 
@@ -72,7 +84,7 @@ class AppServiceProvider extends ServiceProvider
             $user = $request->user('sanctum') ?? $request->user();
 
             return Limit::perMinute(30)->by(
-                $user ? 'download-user:'.$user->id : 'download-ip:'.$request->ip()
+                $user ? 'download-user:' . $user->id : 'download-ip:' . $request->ip()
             );
         });
     }

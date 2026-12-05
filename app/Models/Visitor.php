@@ -35,12 +35,20 @@ class Visitor extends Model
     ];
 
     protected $casts = [
-        'is_pwa' => 'boolean',
+        'is_pwa'            => 'boolean',
         'has_installed_pwa' => 'boolean',
-        'is_bot' => 'boolean',
-        'first_seen_at' => 'datetime',
-        'last_seen_at' => 'datetime',
+        'is_bot'            => 'boolean',
+        'first_seen_at'     => 'datetime',
+        'last_seen_at'      => 'datetime',
     ];
+
+    protected static function booted(): void
+    {
+        static::creating(function (self $visitor) {
+            $visitor->first_seen_at ??= now();
+            $visitor->last_seen_at ??= now();
+        });
+    }
 
     public function isOnline(): bool
     {
@@ -95,7 +103,7 @@ class Visitor extends Model
     protected function locationFriendly(): Attribute
     {
         return Attribute::make(
-            get: fn () => ($this->city_name && $this->country_code)
+            get: fn() => ($this->city_name && $this->country_code)
                 ? "{$this->city_name}, {$this->country_code}"
                 : ($this->country_code ?? 'Unknown')
         );

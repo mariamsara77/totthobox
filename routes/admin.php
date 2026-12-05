@@ -121,6 +121,7 @@ Route::prefix('admin')->middleware(['auth', 'verified'])->name('admin.')->group(
 
     Route::prefix('blogs')->middleware(['can:manage-blogs'])->name('blogs.')->group(function () {
         Volt::route('/live-matches', 'admin.blogs.live-match-manager')->name('live-matches');
+        Volt::route('/community-management', 'admin.blogs.community-management')->name('community-management');
     });
 
     Route::prefix('messages')->middleware(['can:manage-messages'])->name('messages.')->group(function () {
